@@ -8,20 +8,16 @@ Internal interface, called under fm-task-inbox-lib.sh's sequence lock:
 The first write imports existing records once. Subsequent writes use indexed
 SHA-256 lookups and a sequence high-water mark, never an archive scan. A hash
 match is only a candidate: the record's actual body and delivery mode must match.
-All writers must use this interface after migration. An older writer occupying
-the next slot causes a refusal, never an overwrite or a guessed index repair.
 
-A committed pending row precedes record publication. Recovery publishes that
-same row before accepting another write, so a killed sender cannot lose an
-instruction or cause an exact retry to execute twice. A publication that fails
-while this process is alive is rolled back instead, so exit 1 stays a final
-report of non-delivery; exit 75 is reserved for a pending row that is still
-committed when this process gives up, which a later writer publishes.
-Acknowledgements remain ordinary moves to handled/ and do not require index
-updates. SQLite's rollback journal handles interruption during index
-transactions; the sequence lock's existing dead-owner recovery serializes both
-migration and publication. Python 3 with its standard-library sqlite3 module is
-required; no server runs.
+The index is a cache over the records, never an authority over them: a record
+is enqueued exactly as before, by writing it into the next free sequence slot,
+which the index reserves before the record is published so a failed write
+leaves no record rather than an unindexed one. A high-water mark that lags the
+records on disk - an older writer's slots, a reserved slot whose write failed -
+advances past them instead of refusing the write, and a record missing from
+both the inbox root and handled/ is a missed dedup candidate, not a failure. Acknowledgements
+remain ordinary moves to handled/ and do not require index updates. Python 3
+with its standard-library sqlite3 module is required; no server runs.
 """
 
 import datetime
@@ -31,10 +27,6 @@ from pathlib import Path
 import sqlite3
 import sys
 import tempfile
-
-
-class UnpublishedRecord(Exception):
-    """A pending row stayed committed, so its publication is unconfirmed."""
 
 
 def decode_record(raw):
@@ -73,23 +65,13 @@ def read_record(inbox, name):
     return None
 
 
-def sync_directory(path):
-    fd = os.open(path, os.O_RDONLY)
-    try:
-        os.fsync(fd)
-    finally:
-        os.close(fd)
-
-
 def open_index(inbox):
-    database = inbox / ".index-v1.sqlite3"
-    db = sqlite3.connect(database)
+    db = sqlite3.connect(inbox / ".index-v1.sqlite3")
     db.execute("PRAGMA synchronous=FULL")
     with db:
         db.execute("CREATE TABLE IF NOT EXISTS metadata (highwater INTEGER NOT NULL)")
         db.execute("""CREATE TABLE IF NOT EXISTS records (
-            sequence INTEGER PRIMARY KEY, name TEXT NOT NULL,
-            digest TEXT, mode TEXT, pending BLOB)""")
+            sequence INTEGER PRIMARY KEY, name TEXT NOT NULL, digest TEXT, mode TEXT)""")
         db.execute("CREATE INDEX IF NOT EXISTS lookup ON records(digest, mode, sequence)")
         if db.execute("SELECT highwater FROM metadata").fetchone() is None:
             # Import is a single transaction. A killed migration is retried in
@@ -113,22 +95,38 @@ def open_index(inbox):
                         digest = hashlib.sha256(body).hexdigest()
                     except ValueError:
                         digest, mode = None, None
-                db.execute("INSERT INTO records VALUES (?, ?, ?, ?, NULL)",
+                db.execute("INSERT INTO records VALUES (?, ?, ?, ?)",
                            (sequence, name, digest, mode))
             db.execute("INSERT INTO metadata VALUES (?)", (highwater,))
     return db
 
 
-# At most one row is ever pending: the single insert below publishes before it
-# accepts another write, and the sequence lock serializes all writers.
-def publish_pending(db, inbox):
-    row = db.execute(
-        "SELECT sequence, name, pending FROM records WHERE pending IS NOT NULL").fetchone()
-    if row is None:
-        return
-    sequence, name, raw = row
-    existing = read_record(inbox, name)
-    if existing is None:
+def write(inbox, mode, idempotent, body):
+    os.umask(0o077)
+    mode = "fire-and-forget" if mode == "fire-and-forget" else ""
+    with open_index(inbox) as db:
+        digest = hashlib.sha256(body).hexdigest()
+        if idempotent:
+            for (name,) in db.execute(
+                    "SELECT name FROM records WHERE digest=? AND mode=? ORDER BY sequence", (digest, mode)):
+                raw = read_record(inbox, name)
+                if raw is not None and decode_record(raw) == (body, mode):
+                    return record_path(inbox, name)
+        sequence = db.execute("SELECT highwater FROM metadata").fetchone()[0] + 1
+        while record_path(inbox, f"{sequence:03}.msg").exists():
+            sequence += 1
+        name = f"{sequence:03}.msg"
+        timestamp = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        raw = f"schema=fm-task-inbox.v1\nat={timestamp}\n".encode()
+        synthetic = not body.endswith(b"\n")
+        if synthetic:
+            raw += b"body-terminator=1\n"
+        if mode == "fire-and-forget":
+            raw += b"delivery=fire-and-forget\n"
+        raw += b"--\n" + body + (b"\n" if synthetic else b"")
+        with db:
+            db.execute("INSERT INTO records VALUES (?, ?, ?, ?)", (sequence, name, digest, mode))
+            db.execute("UPDATE metadata SET highwater=?", (sequence,))
         fd, temporary = tempfile.mkstemp(prefix=".record-", dir=inbox)
         try:
             with os.fdopen(fd, "wb") as stream:
@@ -139,58 +137,7 @@ def publish_pending(db, inbox):
             os.link(temporary, inbox / name)
         finally:
             os.unlink(temporary)
-    elif existing != raw:
-        raise ValueError("inbox publication slot already contains a different record")
-    sync_directory(inbox)
-    sync_directory(inbox / "handled")
-    with db:
-        db.execute("UPDATE records SET pending=NULL WHERE sequence=?", (sequence,))
-
-
-def write(inbox, mode, idempotent, body):
-    os.umask(0o077)
-    mode = "fire-and-forget" if mode == "fire-and-forget" else ""
-    with open_index(inbox) as db:
-        try:
-            publish_pending(db, inbox)
-        except (OSError, ValueError, sqlite3.Error) as error:
-            raise UnpublishedRecord(error) from error
-        digest = hashlib.sha256(body).hexdigest()
-        if idempotent:
-            for (name,) in db.execute(
-                    "SELECT name FROM records WHERE digest=? AND mode=? ORDER BY sequence", (digest, mode)):
-                raw = read_record(inbox, name)
-                if raw is not None and decode_record(raw) == (body, mode):
-                    return record_path(inbox, name)
-        sequence = db.execute("SELECT highwater FROM metadata").fetchone()[0] + 1
-        name = f"{sequence:03}.msg"
-        if record_path(inbox, name).exists():
-            raise ValueError("inbox index is out of sync: next sequence is occupied; refusing to overwrite")
-        timestamp = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-        raw = f"schema=fm-task-inbox.v1\nat={timestamp}\n".encode()
-        synthetic = not body.endswith(b"\n")
-        if synthetic:
-            raw += b"body-terminator=1\n"
-        if mode == "fire-and-forget":
-            raw += b"delivery=fire-and-forget\n"
-        raw += b"--\n" + body + (b"\n" if synthetic else b"")
-        with db:
-            db.execute("INSERT INTO records VALUES (?, ?, ?, ?, ?)",
-                       (sequence, name, digest, mode, raw))
-            db.execute("UPDATE metadata SET highwater=?", (sequence,))
-        try:
-            publish_pending(db, inbox)
-        except (OSError, ValueError, sqlite3.Error) as error:
-            # Withdraw the instruction this process is about to report as
-            # unwritten; the burnt sequence keeps any linked record out of the
-            # next writer's slot.
-            try:
-                with db:
-                    db.execute("DELETE FROM records WHERE sequence=?", (sequence,))
-            except sqlite3.Error as rollback_error:
-                raise UnpublishedRecord(error) from rollback_error
-            raise
-        return record_path(inbox, name)
+        return inbox / name
 
 
 def main():
@@ -205,9 +152,6 @@ def main():
 if __name__ == "__main__":
     try:
         main()
-    except UnpublishedRecord as error:
-        print(f"inbox record error: publication is unconfirmed: {error}", file=sys.stderr)
-        sys.exit(75)
     except (OSError, ValueError, sqlite3.Error) as error:
         print(f"inbox record error: {error}", file=sys.stderr)
         sys.exit(1)

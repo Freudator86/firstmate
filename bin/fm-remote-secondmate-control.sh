@@ -15,10 +15,6 @@
 #   fm-remote-secondmate-control.sh update <id>
 #   fm-remote-secondmate-control.sh retire <id> [--force]
 #
-# Send exit 75 means publication is unconfirmed; the inbox index still holds
-# the request durably, so the parent must preserve its correlation. Any other
-# send failure wrote nothing and is a known non-delivery.
-#
 # Remote placement ends here, but the second-mate agent always runs on the
 # Herdr backend in the dedicated fm-remote session, so launch refuses any other
 # selection rather than reading this home's config/backend. The interactive
@@ -284,7 +280,7 @@ cmd_relaunch() {
 }
 
 cmd_send_body() {
-  local id=$1 message=$2 delivery_mode=${3:-} rec ring_rc=0 write_rc=0 meta meta_lock
+  local id=$1 message=$2 delivery_mode=${3:-} rec ring_rc=0 meta meta_lock
   validate_id "$id"
   [ -z "$delivery_mode" ] || [ "$delivery_mode" = fire-and-forget ] || die "invalid send delivery mode"
   validate_home "$id"
@@ -305,15 +301,9 @@ cmd_send_body() {
   # the parent may safely repeat this leg. Exit 0 once the record durably
   # exists; no ring outcome changes it, because the parent transport owns any
   # retry or reply-tracking policy from here.
-  rec=$(fm_task_inbox_write_idempotent "$CONTROL_STATE" "$id" "$message" "$delivery_mode") || write_rc=$?
-  if [ "$write_rc" -ne 0 ]; then
+  if ! rec=$(fm_task_inbox_write_idempotent "$CONTROL_STATE" "$id" "$message" "$delivery_mode"); then
     fm_lock_release "$meta_lock"
-    # Status 75 means the index still holds a durable pending publication a
-    # later writer recovers, so the parent must keep its correlation. Every
-    # other failure committed nothing and stays known non-delivery.
-    [ "$write_rc" -eq 75 ] || die "steering-inbox record could not be written under $CONTROL_STATE/$id.inbox"
-    printf 'error: steering-inbox publication is unconfirmed under %s/%s.inbox; retry only the same request\n' "$CONTROL_STATE" "$id" >&2
-    exit 75
+    die "steering-inbox record could not be written under $CONTROL_STATE/$id.inbox"
   fi
   fm_lock_release "$meta_lock"
   case "$rec" in
