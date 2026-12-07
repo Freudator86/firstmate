@@ -15,6 +15,9 @@
 #   fm-remote-secondmate-control.sh update <id>
 #   fm-remote-secondmate-control.sh retire <id> [--force]
 #
+# Send exit 75 means publication is unconfirmed; the inbox index may already
+# hold the request durably, so the parent must preserve its correlation.
+#
 # Remote placement ends here, but the second-mate agent always runs on the
 # Herdr backend in the dedicated fm-remote session, so launch refuses any other
 # selection rather than reading this home's config/backend. The interactive
@@ -303,7 +306,11 @@ cmd_send_body() {
   # retry or reply-tracking policy from here.
   if ! rec=$(fm_task_inbox_write_idempotent "$CONTROL_STATE" "$id" "$message" "$delivery_mode"); then
     fm_lock_release "$meta_lock"
-    die "steering-inbox record could not be written under $CONTROL_STATE/$id.inbox"
+    # The index may already hold a durable pending publication. Preserve the
+    # parent's correlation even if publication itself failed: a later writer
+    # recovers that same record before accepting another instruction.
+    printf 'error: steering-inbox publication is unconfirmed under %s/%s.inbox; retry only the same request\n' "$CONTROL_STATE" "$id" >&2
+    exit 75
   fi
   fm_lock_release "$meta_lock"
   case "$rec" in

@@ -144,7 +144,8 @@
 # retry. Every remote transport attempt is bounded by FM_SEND_REMOTE_BUDGET
 # seconds (default 30, and any override must be a positive integer): a bound
 # hit is completion-unknown and exits through this same unconfirmed contract
-# instead of waiting out a busy remote queue.
+# instead of waiting out a busy remote queue. A host-local exit 75 means an
+# indexed publication may still be pending and uses the same safe resend path.
 # The remote host runs no re-ring ladder of its own: a swallowed ordinary
 # doorbell surfaces through the parent's pending-reply recovery and escalation,
 # whose recovery request re-rings the remote doorbell when it is enqueued;
@@ -949,7 +950,7 @@ else
     # stays safe because the remote enqueue deduplicates.)
     printf '%s' "$MESSAGE" | fm_run_timed "$FM_SEND_REMOTE_BUDGET" "$SCRIPT_DIR/fm-on.sh" --stdin \
       "$TARGET_REMOTE_ID" fm-remote-secondmate-control.sh send-stdin "${REMOTE_SEND_ARGS[@]}" || remote_rc=$?
-    if [ "$remote_rc" -eq 124 ]; then
+    if [ "$remote_rc" -eq 124 ] || [ "$remote_rc" -eq 75 ]; then
       remote_completion_unknown=1
     elif [ "$remote_rc" -eq 255 ]; then
       remote_completion_unknown=1
@@ -970,6 +971,8 @@ else
         echo "error: steer to remote secondmate $TARGET_REMOTE_ID is unconfirmed (transport lost twice; remote completion unknown). Only the correlation-reusing resend below is idempotent and lands on the same remote inbox record:" >&2
       elif [ "$remote_rc" -eq 124 ]; then
         echo "error: steer to remote secondmate $TARGET_REMOTE_ID is unconfirmed (the remote transport did not complete within its ${FM_SEND_REMOTE_BUDGET}s budget; remote completion unknown). Only the correlation-reusing resend below is idempotent and lands on the same remote inbox record:" >&2
+      elif [ "$remote_rc" -eq 75 ]; then
+        echo "error: steer to remote secondmate $TARGET_REMOTE_ID is unconfirmed (remote inbox publication may still be pending). Only the correlation-reusing resend below is idempotent and lands on the same remote inbox record:" >&2
       else
         echo "error: steer to remote secondmate $TARGET_REMOTE_ID is unconfirmed (the first transport attempt had unknown completion and the retry failed). Only the correlation-reusing resend below is idempotent and lands on the same remote inbox record:" >&2
       fi
