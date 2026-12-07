@@ -173,6 +173,15 @@ fm_task_inbox_seq_of() {  # <basename>
 }
 
 
+# The record helper is the only reader and writer of the record format, so an
+# inbox is unusable on a host without it. Name the requirement rather than
+# leaving a bare "python3: command not found" on the steering plane.
+fm_task_inbox_require_python3() {
+  command -v python3 > /dev/null 2>&1 && return 0
+  printf 'error: the steering inbox requires python3 with its standard-library sqlite3 module (bin/fm-task-inbox-record.py); none is on PATH\n' >&2
+  return 1
+}
+
 fm_task_inbox_lock_acquire() {  # <lock-path>
   local lock=$1 wait=${FM_TASK_INBOX_LOCK_WAIT_SECS:-$FM_TASK_INBOX_LOCK_WAIT_DEFAULT}
   local deadline probe
@@ -192,6 +201,7 @@ fm_task_inbox_lock_acquire() {  # <lock-path>
 # Write one record into the next sequence slot through the indexed publisher.
 # Prints the record path. Caller must hold .seq.lock.
 _fm_task_inbox_write_record_locked() {  # <inbox-dir> <text> [delivery-mode] [idempotent]
+  fm_task_inbox_require_python3 || return 1
   printf '%s' "$2" | python3 "$_FM_TASK_INBOX_LIB_DIR/fm-task-inbox-record.py" \
     write "$1" "${3:-}" "${4:-0}"
 }
@@ -236,6 +246,7 @@ fm_task_inbox_write_idempotent() {  # <state-dir> <task-id> <text> [delivery-mod
 # The exact enqueued text back out of a record, including legacy records with
 # no final newline. The record helper owns byte decoding for reads and indexing.
 fm_task_inbox_body() {  # <record-path>
+  fm_task_inbox_require_python3 || return 1
   python3 "$_FM_TASK_INBOX_LIB_DIR/fm-task-inbox-record.py" body "$1"
 }
 

@@ -14,20 +14,25 @@ is enqueued exactly as before, by writing it into the next free sequence slot,
 which the index reserves before the record is published so a failed write
 leaves no record rather than an unindexed one. A high-water mark that lags the
 records on disk - an older writer's slots, a reserved slot whose write failed -
-advances past them instead of refusing the write, and a record missing from
-both the inbox root and handled/ is a missed dedup candidate, not a failure. Acknowledgements
-remain ordinary moves to handled/ and do not require index updates. Python 3
-with its standard-library sqlite3 module is required; no server runs.
+advances past them instead of refusing the write, and a record the import or a
+lookup cannot read is a missed dedup candidate rather than a failure, indexed
+by nothing but the sequence it keeps reserved. Acknowledgements remain ordinary
+moves to handled/ and do not require index updates. Python 3 with its
+standard-library sqlite3 module is required; no server runs.
 """
 
 import datetime
 import hashlib
 import os
 from pathlib import Path
-import sqlite3
 import sys
 import tempfile
 
+try:
+    import sqlite3
+except ImportError:
+    sys.exit("inbox record error: this python3 has no standard-library sqlite3"
+             " module, which the steering inbox requires")
 
 def decode_record(raw):
     offset = 0
@@ -56,11 +61,12 @@ def record_path(inbox, name):
 
 def read_record(inbox, name):
     # Acknowledgement can race either the existence check or the open, so try
-    # handled/ again after the root. A record in neither place is simply gone.
+    # handled/ again after the root. A record this process cannot read is
+    # simply not a candidate.
     for path in (record_path(inbox, name), inbox / "handled" / name):
         try:
             return path.read_bytes()
-        except FileNotFoundError:
+        except OSError:
             continue
     return None
 
@@ -85,18 +91,15 @@ def open_index(inbox):
             for name in sorted(names, key=lambda value: int(value[:-4])):
                 sequence = int(name[:-4])
                 highwater = max(highwater, sequence)
-                # Preserve the old sequence reservation for a malformed or
-                # vanished record, which was never an eligible dedup candidate.
-                digest, mode = None, None
                 raw = read_record(inbox, name)
-                if raw is not None:
-                    try:
-                        body, mode = decode_record(raw)
-                        digest = hashlib.sha256(body).hexdigest()
-                    except ValueError:
-                        digest, mode = None, None
+                if raw is None:
+                    continue
+                try:
+                    body, mode = decode_record(raw)
+                except ValueError:
+                    continue
                 db.execute("INSERT INTO records VALUES (?, ?, ?, ?)",
-                           (sequence, name, digest, mode))
+                           (sequence, name, hashlib.sha256(body).hexdigest(), mode))
             db.execute("INSERT INTO metadata VALUES (?)", (highwater,))
     return db
 

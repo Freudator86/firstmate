@@ -106,7 +106,7 @@ Each effective `FM_HOME` contains private operational directories.
 - Parent-side remote ledger copies under `state/secondmate-summary-cache/`.
 - One-shot Bearings reconcile requests under `state/reconcile-notify/`.
 - Private secondmate config-reread generations with their retry and quarantine state.
-- Per-task steering-inbox records under `state/<id>.inbox/` (`bin/fm-task-inbox-lib.sh`).
+- Per-task steering-inbox records under `state/<id>.inbox/`, with their private sequence and deduplication index in `state/<id>.inbox/.index-v1.sqlite3` (`bin/fm-task-inbox-lib.sh`). Writing or reading a record needs Python 3 with its standard-library `sqlite3` module on every home that sends steers, local or remote; no package or database daemon is added.
 - Parent-owned secondmate pending-reply records under `state/pending-replies/` (`bin/fm-pending-reply-lib.sh`).
 
 `config/` holds local gitignored operating choices, including explicit extension bindings under `config/extensions.d/`.

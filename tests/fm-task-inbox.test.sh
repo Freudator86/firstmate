@@ -449,28 +449,47 @@ test_idempotent_write_dedups_exact_body() {
 }
 
 test_idempotent_write_follows_concurrent_ack() {
-  local state rec result count text
+  local state fb rec result count text rc=0
   state="$TMP_ROOT/idem-ack-race/state"; mkdir -p "$state"
+  fb="$TMP_ROOT/idem-ack-race/fakebin"; mkdir -p "$fb"
   text="acknowledge while dedup scans"
   rec=$(inbox_lib "$state" fm_task_inbox_write_idempotent "$state" t1 "$text") \
     || fail "race fixture write failed"
-  # Move acknowledgements concurrently with a fresh process doing the lookup.
-  # The index stores a basename, so either side of the move is the same record.
-  inbox_lib "$state" fm_task_inbox_write_idempotent "$state" t1 "$text" > "$state/result" &
-  local writer=$!
-  mv "$rec" "$state/t1.inbox/handled/"
-  wait "$writer" || fail "idempotent enqueue failed during acknowledgement"
+  # Land the acknowledgement inside the dedup candidate's read: the move
+  # happens after the candidate resolved to the inbox root and before its
+  # bytes are opened, which is the window a real worker ack hits.
+  cat > "$fb/python3" <<'PYACK'
+#!/usr/bin/env bash
+exec "$REAL_PYTHON" -c '
+import os, pathlib, runpy, sys
+original = pathlib.Path.read_bytes
+def read_bytes(self):
+    if str(self) == os.environ["ACK_RECORD"]:
+        pathlib.Path.read_bytes = original
+        os.rename(os.environ["ACK_RECORD"], os.environ["ACK_DEST"])
+    return original(self)
+pathlib.Path.read_bytes = read_bytes
+sys.argv.pop(0)
+runpy.run_path(sys.argv[0], run_name="__main__")
+' "$@"
+PYACK
+  chmod +x "$fb/python3"
+  ACK_RECORD="$rec" ACK_DEST="$state/t1.inbox/handled/${rec##*/}" \
+    REAL_PYTHON=$(command -v python3) PATH="$fb:$PATH" \
+    inbox_lib "$state" fm_task_inbox_write_idempotent "$state" t1 "$text" > "$state/result" 2>&1 || rc=$?
+  [ "$rc" -eq 0 ] || fail "an acknowledgement during the dedup read failed the enqueue:"$'\n'"$(cat "$state/result")"
   result=$(cat "$state/result")
-  case "$result" in
-    "$rec"|"$state/t1.inbox/handled/${rec##*/}") ;;
-    *) fail "dedup did not follow the concurrently acknowledged record: $result" ;;
-  esac
+  [ "$result" = "$state/t1.inbox/handled/${rec##*/}" ] \
+    || fail "dedup did not follow the record acknowledged mid-read: $result"
+  count=$(find "$state/t1.inbox" -name '*.msg' | wc -l | tr -d ' ')
+  [ "$count" = 1 ] || fail "acknowledgement racing dedup created a duplicate record"
+  # And the settled state, where the record is in handled/ before the lookup.
   result=$(inbox_lib "$state" fm_task_inbox_write_idempotent "$state" t1 "$text")
   [ "$result" = "$state/t1.inbox/handled/${rec##*/}" ] \
     || fail "dedup did not resolve the completed acknowledgement"
   count=$(find "$state/t1.inbox" -name '*.msg' | wc -l | tr -d ' ')
-  [ "$count" = 1 ] || fail "acknowledgement racing dedup created a duplicate record"
-  pass "inbox: idempotent enqueue follows a record concurrently moved to handled"
+  [ "$count" = 1 ] || fail "a settled acknowledgement was re-enqueued"
+  pass "inbox: idempotent enqueue follows a record acknowledged inside its dedup read"
 }
 
 # The production budget must cover the first legacy import as well as a warm
