@@ -157,6 +157,69 @@ delta_cadence_case default '' 0.5
 delta_cadence_case override 0.07 0.07
 
 ADAPTER="$ROOT/bin/fm-procevent-remote-reply.sh"
+# A registration can restart its sequence while legacy receipts survive.
+# Exercise handle against a real reader delta and a separate parent, with no
+# listener racing the deliberately reused sequence.
+receipt_identity_case() {
+  local PARENT="$TMP_ROOT/receipt-parent" REMOTE="$TMP_ROOT/receipt-remote" out
+  mkdir -p "$PARENT/data" "$PARENT/state/remote-replies" "$REMOTE/state"
+  printf '%s\n' "- ios - receipt test (host: remote-mac; root: $ROOT; home: $REMOTE; scope: test; projects: alpha; added 2026-08-02)" \
+    > "$PARENT/data/secondmates.md"
+  printf 'done: historical reply\n' > "$REMOTE/state/parent-replies.status"
+  remote_env "$ADAPTER" source ios > "$TMP_ROOT/receipt-old.result"
+  remote_env "$ADAPTER" ingest ios "$TMP_ROOT/receipt-old.result" >/dev/null
+  printf 'result_sha256=%s\n' "$(sha256_file "$TMP_ROOT/receipt-old.result")" \
+    > "$PARENT/state/remote-replies/ios.1.ingested"
+  cp "$PARENT/state/remote-replies/ios.1.ingested" "$TMP_ROOT/legacy-receipt"
+  sed 's/^reason=.*/reason=altered/' "$TMP_ROOT/receipt-old.result" > "$TMP_ROOT/legacy-conflict.result"
+  if remote_env "$ADAPTER" handle ios 1 "$TMP_ROOT/legacy-conflict.result" > "$TMP_ROOT/legacy-conflict.out" 2>&1; then
+    fail "a mismatching legacy replay was accepted"
+  fi
+  assert_grep 'remote reply generation conflicts with its ingestion receipt' "$TMP_ROOT/legacy-conflict.out" \
+    "a mismatching legacy replay lost its safety refusal"
+  printf 'done: pending reply after re-registration\n' >> "$REMOTE/state/parent-replies.status"
+  remote_env "$ADAPTER" source ios > "$TMP_ROOT/receipt-new.result"
+  mkdir -p "$PARENT/state/procevent-inbox"
+  cp "$TMP_ROOT/receipt-new.result" "$PARENT/state/procevent-inbox/remote-reply-ios.1.result"
+  printf 'remote-reply\n' > "$PARENT/state/procevent-inbox/remote-reply-ios.1.adapter"
+  out=$(remote_env "$ADAPTER" handle ios 1 "$TMP_ROOT/receipt-new.result" 2>&1) \
+    || fail "valid reused-sequence delta stranded: $out"
+  assert_contains "$out" 'appended=1' "reused sequence did not ingest its pending reply"
+  assert_contains "$out" 'handled: remote-reply-ios 1' "reused sequence was not acknowledged"
+  assert_present "$PARENT/state/procevent/remote-reply-ios.source" "reused sequence did not re-arm"
+  cmp -s "$TMP_ROOT/legacy-receipt" "$PARENT/state/remote-replies/ios.1.ingested" \
+    || fail "handling rewrote the legacy receipt"
+  cp "$PARENT/state/remote-replies/ios.cursor" "$TMP_ROOT/receipt-cursor"
+  out=$(remote_env "$ADAPTER" handle ios 1 "$TMP_ROOT/receipt-new.result")
+  assert_contains "$out" 'appended=0' "new receipt replay was not deduplicated"
+  out=$(remote_env "$ADAPTER" handle ios 1 "$TMP_ROOT/receipt-old.result")
+  assert_contains "$out" 'appended=0' "legacy receipt replay failed after cursor advancement"
+  cmp -s "$TMP_ROOT/receipt-cursor" "$PARENT/state/remote-replies/ios.cursor" \
+    || fail "receipt replay changed the cursor"
+  [ "$(grep -cF 'done: pending reply after re-registration' "$PARENT/state/ios.status")" -eq 1 ] \
+    || fail "pending reply was not ingested exactly once"
+  # Change result bytes without changing the generation's starting cursor.
+  sed 's/^reason=.*/reason=altered/' "$TMP_ROOT/receipt-new.result" > "$TMP_ROOT/receipt-conflict.result"
+  if remote_env "$ADAPTER" handle ios 1 "$TMP_ROOT/receipt-conflict.result" > "$TMP_ROOT/receipt-conflict.out" 2>&1; then
+    fail "same-generation receipt mismatch was accepted"
+  fi
+  assert_grep 'remote reply generation conflicts with its ingestion receipt' "$TMP_ROOT/receipt-conflict.out" \
+    "same-generation mismatch lost its safety refusal"
+  cmp -s "$TMP_ROOT/receipt-cursor" "$PARENT/state/remote-replies/ios.cursor" \
+    || fail "conflicting generation changed the cursor"
+  # A further registration reusing sequence 1 must also avoid the new receipt.
+  printf 'done: later registration reply\n' >> "$REMOTE/state/parent-replies.status"
+  remote_env "$ADAPTER" source ios > "$TMP_ROOT/receipt-later.result"
+  cp "$TMP_ROOT/receipt-later.result" "$PARENT/state/procevent-inbox/remote-reply-ios.1.result"
+  rm "$PARENT/state/procevent-inbox/remote-reply-ios.1.handled"
+  out=$(remote_env "$ADAPTER" handle ios 1 "$TMP_ROOT/receipt-later.result")
+  assert_contains "$out" 'appended=1' "a new-format receipt stranded a later registration"
+  out=$(remote_env "$ADAPTER" handle ios 1 "$TMP_ROOT/receipt-new.result")
+  assert_contains "$out" 'appended=0' "new receipt replay failed after cursor advancement"
+  pass "reused sequence ingests once, legacy and new replays deduplicate, and same-generation conflicts refuse"
+}
+receipt_identity_case
+
 SID=$(remote_env "$ADAPTER" source-id ios)
 out=$(remote_env "$ADAPTER" arm ios)
 assert_contains "$out" "armed: $SID offset=0" "remote reply source was not armed at the empty cursor"
