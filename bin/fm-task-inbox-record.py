@@ -113,7 +113,11 @@ def write(inbox, mode, idempotent, body):
             for (name,) in db.execute(
                     "SELECT name FROM records WHERE digest=? AND mode=? ORDER BY sequence", (digest, mode)):
                 raw = read_record(inbox, name)
-                if raw is not None and decode_record(raw) == (body, mode):
+                try:
+                    candidate = decode_record(raw) if raw is not None else None
+                except ValueError:
+                    candidate = None
+                if candidate == (body, mode):
                     return record_path(inbox, name)
         sequence = db.execute("SELECT highwater FROM metadata").fetchone()[0] + 1
         while record_path(inbox, f"{sequence:03}.msg").exists():
