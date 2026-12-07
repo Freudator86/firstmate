@@ -260,21 +260,32 @@ PYARCHIVE
   pass "fm-send remote: large archive and dead sender locks recover within budget; exact retry stays acknowledged"
 }
 
-test_remote_pending_publication_preserves_correlation() {
-  local dir fb ssh_log home rhome pend corr rc=0
+# The remote leg's two publication outcomes. A publication that fails while
+# the writer lives commits nothing, so it stays a known non-delivery whose
+# expectation is discarded and whose instruction is never published later; only
+# a killed sender's still-owed pending row (exit 75) keeps the correlation for
+# a safe resend.
+test_remote_publication_failure_classification() {
+  local dir fb ssh_log home rhome pend corr rc=0 records
   dir="$TMP_ROOT/pending-publication"; mkdir -p "$dir"
   fb=$(make_stubs "$dir"); ssh_log="$dir/ssh.log"
   rhome=$(setup_remote_secondmate_home pending-publication)
   home=$(setup_remote_parent_home pending-publication "$rhome")
+  # FM_FAKE_PUBLISH=fail raises at the publication boundary (a handled failure
+  # the writer rolls back); =crash kills the writer after its pending commit.
   cat > "$fb/python3" <<'PYFAIL'
 #!/usr/bin/env bash
 case "${1:-}" in
   */fm-task-inbox-record.py)
     exec "$REAL_PYTHON" -c '
 import os, runpy, sys
-def cannot_publish(*args, **kwargs):
+mode = os.environ.get("FM_FAKE_PUBLISH", "")
+def no_publish(*args, **kwargs):
+    if mode == "crash":
+        os._exit(137)
     raise OSError("injected publication failure")
-os.link = cannot_publish
+if mode:
+    os.link = no_publish
 sys.argv.pop(0)
 runpy.run_path(sys.argv[0], run_name="__main__")
 ' "$@" ;;
@@ -282,21 +293,41 @@ runpy.run_path(sys.argv[0], run_name="__main__")
 esac
 PYFAIL
   chmod +x "$fb/python3"
-  send_env "$fb" "$home" "$ssh_log" REAL_PYTHON="$(command -v python3)" \
-    "$SEND" rsm 'recover this pending publication' > "$dir/out" 2> "$dir/err" || rc=$?
-  [ "$rc" -ne 0 ] || fail "failed publication reported confirmed delivery"
-  assert_grep 'publication may still be pending' "$dir/err" "pending publication needs safe resend guidance"
-  pend=$(pending_record "$home")
-  [ -n "$pend" ] || fail "pending publication discarded its correlation"
-  [ "$(fm_pending_reply_get "$pend" phase)" = delivery_unknown ] || fail "publication failure was treated as known undelivered"
-  corr=$(fm_pending_reply_get "$pend" corr_id)
-  rm "$fb/python3"
+  send_env "$fb" "$home" "$ssh_log" REAL_PYTHON="$(command -v python3)" FM_FAKE_PUBLISH=fail \
+    "$SEND" rsm 'rolled back instruction' > "$dir/out" 2> "$dir/err" || rc=$?
+  [ "$rc" -ne 0 ] || fail "a failed publication reported confirmed delivery"
+  assert_grep 'steer not sent to remote secondmate' "$dir/err" \
+    "a rolled-back publication must report known non-delivery"
+  [ -z "$(pending_record "$home")" ] || fail "a known non-delivery kept its reply expectation armed"
+  [ -z "$(remote_inbox_records "$rhome")" ] || fail "a rolled-back publication published its record"
+  # A killed remote writer is the only owed pending row.
   rc=0
-  send_env "$fb" "$home" "$ssh_log" FM_PENDING_REPLY_EXISTING_CORR="$corr" \
-    "$SEND" rsm 'recover this pending publication' > "$dir/retry.out" 2> "$dir/retry.err" || rc=$?
-  expect_code 0 "$rc" "pending publication retry must recover: $(cat "$dir/retry.err")"
-  [ "$(remote_inbox_records "$rhome" | wc -l | tr -d ' ')" = 1 ] || fail "publication retry duplicated the request"
-  pass "fm-send remote: pending publication failure preserves correlation and recovers exactly once"
+  send_env "$fb" "$home" "$ssh_log" REAL_PYTHON="$(command -v python3)" FM_FAKE_PUBLISH=crash \
+    "$SEND" rsm 'owed instruction' > "$dir/crash.out" 2> "$dir/crash.err" || rc=$?
+  [ "$rc" -ne 0 ] || fail "the publication crash was not exercised"
+  rc=0
+  send_env "$fb" "$home" "$ssh_log" REAL_PYTHON="$(command -v python3)" FM_FAKE_PUBLISH=fail \
+    "$SEND" rsm 'instruction behind the owed row' > "$dir/pending.out" 2> "$dir/pending.err" || rc=$?
+  [ "$rc" -ne 0 ] || fail "an owed pending row reported confirmed delivery"
+  assert_grep 'publication may still be pending' "$dir/pending.err" \
+    "an owed pending row needs safe resend guidance"
+  pend=$(pending_record "$home")
+  [ -n "$pend" ] || fail "an owed pending row discarded its correlation"
+  [ "$(fm_pending_reply_get "$pend" phase)" = delivery_unknown ] \
+    || fail "an owed pending row was treated as known undelivered"
+  corr=$(fm_pending_reply_get "$pend" corr_id)
+  rc=0
+  send_env "$fb" "$home" "$ssh_log" REAL_PYTHON="$(command -v python3)" \
+    FM_PENDING_REPLY_EXISTING_CORR="$corr" \
+    "$SEND" rsm 'instruction behind the owed row' > "$dir/retry.out" 2> "$dir/retry.err" || rc=$?
+  expect_code 0 "$rc" "the resend behind an owed row must recover: $(cat "$dir/retry.err")"
+  records=$(remote_inbox_records "$rhome" | wc -l | tr -d ' ')
+  [ "$records" = 2 ] \
+    || fail "recovery should publish the owed row and this resend only, found $records:"$'\n'"$(remote_inbox_records "$rhome")"
+  if remote_inbox_records "$rhome" | xargs grep -qF 'rolled back instruction'; then
+    fail "an instruction reported not sent was published by a later writer"
+  fi
+  pass "fm-send remote: a rolled-back publication is known non-delivery; only an owed pending row stays unconfirmed"
 }
 
 test_remote_large_steer_uses_stdin() {
@@ -899,7 +930,7 @@ test_local_pending_does_not_close_resolve_key() {
 }
 
 test_remote_archive_and_dead_sender_locks
-test_remote_pending_publication_preserves_correlation
+test_remote_publication_failure_classification
 test_remote_large_steer_uses_stdin
 test_remote_steer_lands_in_remote_inbox
 test_remote_rerun_is_idempotent

@@ -105,7 +105,6 @@ _FM_TASK_INBOX_LIB_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=/dev/null
 . "$_FM_TASK_INBOX_LIB_DIR/fm-backend.sh"
 
-FM_TASK_INBOX_SCHEMA='fm-task-inbox.v1'
 FM_TASK_INBOX_GRACE_DEFAULT=90
 FM_TASK_INBOX_RING_MAX_DEFAULT=3
 FM_TASK_INBOX_BUSY_MAX_DEFAULT=2
@@ -199,15 +198,17 @@ _fm_task_inbox_write_record_locked() {  # <inbox-dir> <text> [delivery-mode] [id
 
 # Durably enqueue one steer into the next sequence slot. Prints the published
 # record path; interrupted publication is recovered by the next locked writer.
+# Status 75 is the record helper's unconfirmed-publication status (a pending
+# row stayed committed); every other non-zero status committed nothing.
 fm_task_inbox_write() {  # <state-dir> <task-id> <text> [delivery-mode]
   local state=$1 task=$2 text=$3 delivery_mode=${4:-} dir lock rec status=0
   dir=$(fm_task_inbox_dir "$state" "$task")
   mkdir -p "$dir/handled" || return 1
   lock="$dir/.seq.lock"
   fm_task_inbox_lock_acquire "$lock" || return 1
-  rec=$(_fm_task_inbox_write_record_locked "$dir" "$text" "$delivery_mode") || status=1
+  rec=$(_fm_task_inbox_write_record_locked "$dir" "$text" "$delivery_mode") || status=$?
   fm_lock_release "$lock"
-  [ "$status" -eq 0 ] || return 1
+  [ "$status" -eq 0 ] || return "$status"
   printf '%s' "$rec"
 }
 
@@ -222,15 +223,16 @@ fm_task_inbox_write() {  # <state-dir> <task-id> <text> [delivery-mode]
 # secondmate request embeds a per-request correlation token in its body. The
 # local plane keeps plain fm_task_inbox_write: its outcome is synchronous, so
 # a repeated identical local steer is a deliberate new instruction.
+# Non-zero statuses carry the same meaning as fm_task_inbox_write's.
 fm_task_inbox_write_idempotent() {  # <state-dir> <task-id> <text> [delivery-mode]
   local state=$1 task=$2 text=$3 delivery_mode=${4:-} dir lock rec status=0
   dir=$(fm_task_inbox_dir "$state" "$task")
   mkdir -p "$dir/handled" || return 1
   lock="$dir/.seq.lock"
   fm_task_inbox_lock_acquire "$lock" || return 1
-  rec=$(_fm_task_inbox_write_record_locked "$dir" "$text" "$delivery_mode" 1) || status=1
+  rec=$(_fm_task_inbox_write_record_locked "$dir" "$text" "$delivery_mode" 1) || status=$?
   fm_lock_release "$lock"
-  [ "$status" -eq 0 ] || return 1
+  [ "$status" -eq 0 ] || return "$status"
   printf '%s' "$rec"
 }
 

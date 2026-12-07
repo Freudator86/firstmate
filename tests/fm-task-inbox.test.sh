@@ -29,6 +29,11 @@
 #   7. A fire-and-forget record stays outside the ladder, but one whose first
 #      ring did not land gets exactly one retry ring and never escalates. The
 #      retry waits while the worker has an open decision of its own.
+#   8. Enqueue outcomes are honest: a publication that fails while the writer
+#      lives is rolled back and reported as a final non-delivery that no later
+#      writer publishes, only the killed sender's still-owed pending row
+#      reports unconfirmed (status 75), and a pruned record is a missed dedup
+#      candidate rather than an enqueue failure.
 set -u
 
 # shellcheck source=tests/wake-helpers.sh
@@ -552,6 +557,140 @@ PYPENDING
   result=$(inbox_lib "$state" fm_task_inbox_write_idempotent "$state" t1 $'interrupted\nrequest\n')
   [ "$result" = "$state/t1.inbox/handled/001.msg" ] || fail "recovered record did not deduplicate after ack"
   pass "inbox: a killed publication recovers the same durable record before accepting a retry"
+}
+
+# A publication that fails while the writer is alive (ENOSPC, EPERM/EMLINK on
+# the link) must leave nothing committed: the caller's report of non-delivery is
+# final, so no later writer may publish the instruction it reported unwritten.
+test_publication_failure_is_final_non_delivery() {
+  local state fb rc=0 rec count
+  state="$TMP_ROOT/publication-failure/state"; mkdir -p "$state"
+  fb="$TMP_ROOT/publication-failure/fakebin"; mkdir -p "$fb"
+  cat > "$fb/python3" <<'PYFAIL'
+#!/usr/bin/env bash
+exec "$REAL_PYTHON" -c '
+import os, runpy, sys
+def cannot_publish(*args, **kwargs):
+    raise OSError("injected publication failure")
+os.link = cannot_publish
+sys.argv.pop(0)
+runpy.run_path(sys.argv[0], run_name="__main__")
+' "$@"
+PYFAIL
+  chmod +x "$fb/python3"
+  REAL_PYTHON=$(command -v python3) PATH="$fb:$PATH" \
+    inbox_lib "$state" fm_task_inbox_write "$state" t1 'abort the deploy' > "$state/first.out" 2>&1 || rc=$?
+  [ "$rc" -eq 1 ] || fail "a rolled-back publication must report known non-delivery, got rc $rc"
+  [ ! -e "$state/t1.inbox/001.msg" ] || fail "a failed publication published its record anyway"
+  python3 - "$state/t1.inbox/.index-v1.sqlite3" <<'PYROW' || fail "a failed publication left a pending row behind"
+import sqlite3, sys
+with sqlite3.connect(sys.argv[1]) as db:
+    assert db.execute("SELECT count(*) FROM records WHERE pending IS NOT NULL").fetchone()[0] == 0
+PYROW
+  rec=$(inbox_lib "$state" fm_task_inbox_write "$state" t1 'proceed with the deploy') \
+    || fail "the next write after a reported non-delivery failed"
+  [ "$(inbox_lib "$state" fm_task_inbox_body "$rec")" = 'proceed with the deploy' ] \
+    || fail "the next write did not publish its own instruction: $rec"
+  count=$(find "$state/t1.inbox" -maxdepth 1 -name '*.msg' | wc -l | tr -d ' ')
+  [ "$count" = 1 ] \
+    || fail "an instruction reported not sent was published by a later writer, found $count records"
+  pass "inbox: a failed publication is final non-delivery and is never published later"
+}
+
+# Status 75 is reserved for a pending row that genuinely stayed committed - the
+# killed sender's row a later writer still owes - so the remote leg keeps its
+# correlation there and nowhere else.
+test_pending_publication_reports_unconfirmed() {
+  local state fb rc=0 rec
+  state="$TMP_ROOT/unconfirmed-publication/state"; mkdir -p "$state"
+  fb="$TMP_ROOT/unconfirmed-publication/fakebin"; mkdir -p "$fb"
+  cat > "$fb/python3" <<'PYMODE'
+#!/usr/bin/env bash
+exec "$REAL_PYTHON" -c '
+import os, runpy, sys
+def no_publish(*args, **kwargs):
+    if os.environ["PUBLISH_MODE"] == "crash":
+        os._exit(137)
+    raise OSError("injected publication failure")
+os.link = no_publish
+sys.argv.pop(0)
+runpy.run_path(sys.argv[0], run_name="__main__")
+' "$@"
+PYMODE
+  chmod +x "$fb/python3"
+  PUBLISH_MODE=crash REAL_PYTHON=$(command -v python3) PATH="$fb:$PATH" \
+    inbox_lib "$state" fm_task_inbox_write_idempotent "$state" t1 'killed mid publication' \
+    > "$state/crash.out" 2>&1 || rc=$?
+  [ "$rc" -ne 0 ] || fail "the publication crash was not exercised"
+  python3 - "$state/t1.inbox/.index-v1.sqlite3" <<'PYPEND' || fail "the crash left no durable pending row"
+import sqlite3, sys
+with sqlite3.connect(sys.argv[1]) as db:
+    assert db.execute("SELECT count(*) FROM records WHERE pending IS NOT NULL").fetchone()[0] == 1
+PYPEND
+  rc=0
+  PUBLISH_MODE=fail REAL_PYTHON=$(command -v python3) PATH="$fb:$PATH" \
+    inbox_lib "$state" fm_task_inbox_write_idempotent "$state" t1 'next instruction' \
+    > "$state/pending.out" 2>&1 || rc=$?
+  [ "$rc" -eq 75 ] || fail "an owed pending row must report unconfirmed publication, got rc $rc"
+  rec=$(inbox_lib "$state" fm_task_inbox_write_idempotent "$state" t1 'killed mid publication') \
+    || fail "the owed pending row never recovered"
+  [ "$rec" = "$state/t1.inbox/001.msg" ] || fail "recovery duplicated the owed instruction: $rec"
+  pass "inbox: only an owed pending row reports unconfirmed publication"
+}
+
+# Every other write failure commits nothing, so it must stay a known
+# non-delivery the caller may report as not sent.
+test_write_failures_without_a_pending_row_stay_known() {
+  local state fb rc=0
+  state="$TMP_ROOT/committed-nothing/state"; mkdir -p "$state"
+  fb="$TMP_ROOT/committed-nothing/fakebin"; mkdir -p "$fb"
+  # An unusable record helper (missing or unexecutable python3 on the remote).
+  printf '#!/usr/bin/env bash\nexit 127\n' > "$fb/python3"
+  chmod +x "$fb/python3"
+  PATH="$fb:$PATH" inbox_lib "$state" fm_task_inbox_write_idempotent "$state" t1 'no helper' \
+    > "$state/helper.out" 2>&1 || rc=$?
+  [ "$rc" -ne 0 ] && [ "$rc" -ne 75 ] \
+    || fail "an unusable record helper must stay a known non-delivery, got rc $rc"
+  inbox_lib "$state" fm_task_inbox_write "$state" t1 first > /dev/null || fail "fixture write failed"
+  # An older writer occupying the next slot is refused before anything commits.
+  : > "$state/t1.inbox/002.msg"
+  rc=0
+  inbox_lib "$state" fm_task_inbox_write "$state" t1 second > "$state/occupied.out" 2>&1 || rc=$?
+  [ "$rc" -eq 1 ] || fail "an occupied sequence slot must stay a known non-delivery, got rc $rc"
+  python3 - "$state/t1.inbox/.index-v1.sqlite3" <<'PYROW' || fail "a refused write left a pending row behind"
+import sqlite3, sys
+with sqlite3.connect(sys.argv[1]) as db:
+    assert db.execute("SELECT count(*) FROM records WHERE pending IS NOT NULL").fetchone()[0] == 0
+PYROW
+  pass "inbox: write failures that commit nothing stay known non-delivery"
+}
+
+# A record pruned out of handled/ is a missed dedup candidate, never a failed
+# enqueue: the instruction still has to reach the worker.
+test_pruned_dedup_candidate_still_enqueues() {
+  local state r1 r2 rec
+  state="$TMP_ROOT/pruned-candidate/state"; mkdir -p "$state"
+  r1=$(inbox_lib "$state" fm_task_inbox_write_idempotent "$state" t1 'prunable request') \
+    || fail "fixture write failed"
+  mv "$r1" "$state/t1.inbox/handled/"
+  rm "$state/t1.inbox/handled/001.msg"
+  r2=$(inbox_lib "$state" fm_task_inbox_write_idempotent "$state" t1 'prunable request') \
+    || fail "a pruned dedup candidate must not fail the enqueue"
+  [ "$r2" = "$state/t1.inbox/002.msg" ] || fail "a pruned candidate should enqueue afresh, got $r2"
+  [ "$(inbox_lib "$state" fm_task_inbox_body "$r2")" = 'prunable request' ] \
+    || fail "the re-enqueued body is not byte-exact"
+  # The same holds during the first import: a record whose body is already gone
+  # keeps its sequence reservation instead of failing the whole migration.
+  state="$TMP_ROOT/pruned-migration/state"; mkdir -p "$state/t1.inbox/handled"
+  printf 'schema=fm-task-inbox.v1\n--\nkept\n' > "$state/t1.inbox/handled/001.msg"
+  ln -s "$state/gone.msg" "$state/t1.inbox/handled/002.msg"
+  rec=$(inbox_lib "$state" fm_task_inbox_write_idempotent "$state" t1 'after the pruned archive') \
+    || fail "a vanished archived record failed the first import"
+  [ "$rec" = "$state/t1.inbox/003.msg" ] || fail "import lost its sequence high-water mark: $rec"
+  rec=$(inbox_lib "$state" fm_task_inbox_write_idempotent "$state" t1 $'kept\n') \
+    || fail "import dropped a readable archived candidate"
+  [ "$rec" = "$state/t1.inbox/handled/001.msg" ] || fail "import stopped indexing at the vanished record: $rec"
+  pass "inbox: a vanished record is a missed dedup candidate, not an enqueue failure"
 }
 
 test_index_preserves_legacy_bytes_and_modes() {
@@ -1327,6 +1466,10 @@ test_index_publication_recovers_after_interruption before
 test_index_publication_recovers_after_interruption after
 test_idempotent_recovers_dead_sequence_lock
 test_index_preserves_legacy_bytes_and_modes
+test_publication_failure_is_final_non_delivery
+test_pending_publication_reports_unconfirmed
+test_write_failures_without_a_pending_row_stay_known
+test_pruned_dedup_candidate_still_enqueues
 test_handled_mv_dedups_by_sequence
 test_concurrent_writers_never_clobber
 test_writer_retries_after_a_vanished_lock_collision
