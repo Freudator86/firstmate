@@ -127,21 +127,12 @@ source_id() {
 }
 
 cursor_path() { printf '%s/%s.cursor\n' "$CURSOR_DIR" "$1"; }
-# Sequences restart on registration. Anchor receipt identity to the captured
-# starting cursor, never the current cursor (which advances before a replay).
-# Legacy sequence-only receipts remain read-only exact-match replay evidence;
-# their mismatches permit only a delta starting at the current cursor, followed
-# by normal ingest validation. Scoped receipt mismatches remain a hard refusal.
-ingest_receipt_path() { # <id> <sequence> <result>
-  local offset hash
-  offset=$(result_field "$3" from_offset) || die "result start offset is ambiguous"
-  hash=$(result_field "$3" from_prefix_sha256) || die "result start hash is ambiguous"
-  case "$offset" in ''|*[!0-9]*) die "result carries an invalid start offset" ;; esac
-  case "$hash" in *[!A-Fa-f0-9]*|'') die "result carries an invalid start hash" ;; esac
-  [ "${#hash}" -eq 64 ] || die "result carries an invalid start hash length"
-  hash=$(printf '%s' "$hash" | tr 'A-F' 'a-f')
-  printf '%s/%s.%s.%s.%s.ingested\n' "$CURSOR_DIR" "$1" "$2" "$offset" "$hash"
-}
+# A receipt is evidence that this exact result was already ingested at this
+# sequence, and nothing more. Sequences restart on registration, so the slot is
+# reused: stored content that differs belongs to another generation and means
+# "not yet ingested", never a conflict. Refusing a result that does not belong
+# at the current cursor is cmd_ingest's continuity check alone.
+ingest_receipt_path() { printf '%s/%s.%s.ingested\n' "$CURSOR_DIR" "$1" "$2"; }
 retirement_count_path() { printf '%s/%s.retirements\n' "$CURSOR_DIR" "$1"; }
 mirrored_source_path() { printf '%s/.remote-reply-mirrored-%s\n' "$STATE" "$1"; }
 
@@ -217,12 +208,8 @@ continuity_prefix() {
 }
 
 ingest_receipt_matches() { # <id> <sequence> <result>
-  local path stored actual count legacy=0 from from_hash
-  path=$(ingest_receipt_path "$1" "$2" "$3") || exit 1
-  if [ ! -e "$path" ] && [ ! -L "$path" ]; then
-    path="$CURSOR_DIR/$1.$2.ingested"
-    legacy=1
-  fi
+  local path stored actual count
+  path=$(ingest_receipt_path "$1" "$2")
   [ -e "$path" ] || [ -L "$path" ] || return 1
   [ -f "$path" ] && [ ! -L "$path" ] || die "remote reply ingestion receipt is unsafe: $path"
   count=$(grep -c '^result_sha256=' "$path" 2>/dev/null || true)
@@ -231,27 +218,15 @@ ingest_receipt_matches() { # <id> <sequence> <result>
   case "$stored" in *[!A-Fa-f0-9]*|'') die "remote reply ingestion receipt is malformed: $path" ;; esac
   [ "${#stored}" -eq 64 ] || die "remote reply ingestion receipt is malformed: $path"
   actual=$(sha256_file "$3") || die "cannot hash remote reply result"
-  [ "$stored" != "$actual" ] || return 0
-  if [ "$legacy" -eq 1 ]; then
-    read_cursor "$1"
-    from=$(result_field "$3" from_offset) || die "result start offset is ambiguous"
-    from_hash=$(result_field "$3" from_prefix_sha256) || die "result start hash is ambiguous"
-    if [ "$CURSOR_OFFSET" -eq "$from" ] && [ "$CURSOR_HASH" = "$from_hash" ]; then
-      return 1
-    fi
-  fi
-  die "remote reply generation conflicts with its ingestion receipt"
+  [ "$stored" = "$actual" ]
 }
 
 write_ingest_receipt() { # <id> <sequence> <result>
   local id=$1 seq=$2 result=$3 path tmp hash
   mkdir -p "$CURSOR_DIR" || return 1
   chmod 700 "$CURSOR_DIR" 2>/dev/null || true
-  path=$(ingest_receipt_path "$id" "$seq" "$result") || return 1
-  if [ -e "$path" ] || [ -L "$path" ]; then
-    ingest_receipt_matches "$id" "$seq" "$result"
-    return $?
-  fi
+  path=$(ingest_receipt_path "$id" "$seq")
+  [ ! -L "$path" ] || return 1
   hash=$(sha256_file "$result") || return 1
   tmp=$(umask 077; mktemp "$CURSOR_DIR/.ingested.XXXXXX") || return 1
   printf 'result_sha256=%s\n' "$hash" > "$tmp" \
