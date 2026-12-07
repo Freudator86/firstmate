@@ -1,0 +1,51 @@
+=== BEFORE THE FIX (base e8bd12c): cursor loss at a reused sequence, and receipt growth ===
+
+--- a seat that is re-registered over and over, every generation reusing sequence 1
+    generation 2 FAILED
+    generation 3 FAILED
+    generation 4 FAILED
+    generation 5 FAILED
+    generation 6 FAILED
+    generation 7 FAILED
+    generation 8 FAILED
+    generation 9 FAILED
+    generation 10 FAILED
+    channel log lines mirrored: 1
+    receipt files after 10 reused-sequence generations: 1
+      alles-knuet.1.ingested
+
+--- the cursor is lost WITHOUT retirement; the reader re-arms at the empty cursor
+    error: remote reply generation conflicts with its ingestion receipt
+    recapture start: from_offset=0
+    acknowledged: no
+    new reply mirrored once: 0
+    already-mirrored reply NOT duplicated: 0
+    receipt files: 1
+
+--- retirement clears the channel's receipts
+    retired: remote-reply-alles-knuet
+    error: remote reply retirement refused with 1 unhandled captured result(s)
+    receipt files after retirement: 1
+
+
+=== AFTER THE FIX (target c9515bc): cursor loss at a reused sequence, and receipt growth ===
+
+--- a seat that is re-registered over and over, every generation reusing sequence 1
+    channel log lines mirrored: 10
+    receipt files after 10 reused-sequence generations: 1
+      alles-knuet.1.ingested
+
+--- the cursor is lost WITHOUT retirement; the reader re-arms at the empty cursor
+    ingested: alles-knuet appended=1 offset=401
+    registered: remote-reply-alles-knuet (remote-reply)
+    armed: remote-reply-alles-knuet offset=401
+    handled: remote-reply-alles-knuet 1
+    recapture start: from_offset=0
+    acknowledged: yes
+    new reply mirrored once: 1
+    already-mirrored reply NOT duplicated: 1
+    receipt files: 1
+
+--- retirement clears the channel's receipts
+    retired: remote-reply-alles-knuet
+    receipt files after retirement: 0

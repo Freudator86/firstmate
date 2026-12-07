@@ -1,0 +1,106 @@
+=== BEFORE THE FIX (base e8bd12c): channel 'alles-knuet' in a disposable primary home ===
+
+--- generation 1: the seat is registered and its replies ingest at sequence 1, then 2
+    ingested: alles-knuet appended=1 offset=36
+    registered: remote-reply-alles-knuet (remote-reply)
+    armed: remote-reply-alles-knuet offset=36
+    handled: remote-reply-alles-knuet 1
+    ingested: alles-knuet appended=1 offset=62
+    registered: remote-reply-alles-knuet (remote-reply)
+    armed: remote-reply-alles-knuet offset=62
+    handled: remote-reply-alles-knuet 2
+receipts now on disk:
+    alles-knuet.1.ingested
+    alles-knuet.2.ingested
+    alles-knuet.cursor
+cursor:
+    schema=fm-remote-reply-cursor.v1
+    offset=62
+    prefix_sha256=3605e821791f94d1265cd234ecb09fd0ea5410bf4febc0589cb5c7731df72b51
+
+--- the seat is re-registered, so the runner's sequence numbering restarts at 1
+today's capture declares the current cursor as its start - a valid, in-sequence delta:
+    from_offset=62
+    to_offset=109
+    from_prefix_sha256=3605e821791f94d1265cd234ecb09fd0ea5410bf4febc0589cb5c7731df72b51
+the stale sequence-1 receipt from the earlier generation still sits in the reused slot:
+    result_sha256=7d3603bd5828208226ca7fac126b3996d87f5a4ffc12bf00ecef543c64068734
+
+--- the runner hands today's capture to the adapter at the reused sequence 1
+    error: remote reply generation conflicts with its ingestion receipt
+    exit=1
+
+--- did the merge confirmation reach the primary home's channel log?
+    NO - the delta is stranded and the wake will re-announce
+    acknowledged: no
+    re-armed:     yes
+    receipts:     2 file(s): alles-knuet.1.ingested alles-knuet.2.ingested 
+
+--- adversarial: replay today's capture again (must not duplicate or move the cursor)
+    error: remote reply generation conflicts with its ingestion receipt
+    cursor unchanged: yes
+    merge-confirmation lines in the channel log: 0
+
+--- adversarial: re-hand the SUPERSEDED generation-1 capture at the same reused sequence
+    ingested: alles-knuet appended=0 offset=36
+    registered: remote-reply-alles-knuet (remote-reply)
+    armed: remote-reply-alles-knuet offset=62
+    handled: remote-reply-alles-knuet 1
+    exit=0
+    cursor unchanged: yes
+
+
+=== AFTER THE FIX (target c9515bc): channel 'alles-knuet' in a disposable primary home ===
+
+--- generation 1: the seat is registered and its replies ingest at sequence 1, then 2
+    ingested: alles-knuet appended=1 offset=36
+    registered: remote-reply-alles-knuet (remote-reply)
+    armed: remote-reply-alles-knuet offset=36
+    handled: remote-reply-alles-knuet 1
+    ingested: alles-knuet appended=1 offset=62
+    registered: remote-reply-alles-knuet (remote-reply)
+    armed: remote-reply-alles-knuet offset=62
+    handled: remote-reply-alles-knuet 2
+receipts now on disk:
+    alles-knuet.1.ingested
+    alles-knuet.2.ingested
+    alles-knuet.cursor
+cursor:
+    schema=fm-remote-reply-cursor.v1
+    offset=62
+    prefix_sha256=3605e821791f94d1265cd234ecb09fd0ea5410bf4febc0589cb5c7731df72b51
+
+--- the seat is re-registered, so the runner's sequence numbering restarts at 1
+today's capture declares the current cursor as its start - a valid, in-sequence delta:
+    from_offset=62
+    to_offset=109
+    from_prefix_sha256=3605e821791f94d1265cd234ecb09fd0ea5410bf4febc0589cb5c7731df72b51
+the stale sequence-1 receipt from the earlier generation still sits in the reused slot:
+    result_sha256=7d3603bd5828208226ca7fac126b3996d87f5a4ffc12bf00ecef543c64068734
+
+--- the runner hands today's capture to the adapter at the reused sequence 1
+    ingested: alles-knuet appended=1 offset=109
+    registered: remote-reply-alles-knuet (remote-reply)
+    armed: remote-reply-alles-knuet offset=109
+    handled: remote-reply-alles-knuet 1
+    exit=0
+
+--- did the merge confirmation reach the primary home's channel log?
+    YES - channel log line:
+      done: merge confirmation for the repair branch
+    acknowledged: yes
+    re-armed:     yes
+    receipts:     2 file(s): alles-knuet.1.ingested alles-knuet.2.ingested 
+
+--- adversarial: replay today's capture again (must not duplicate or move the cursor)
+    ingested: alles-knuet appended=0 offset=109
+    registered: remote-reply-alles-knuet (remote-reply)
+    armed: remote-reply-alles-knuet offset=109
+    already-handled: remote-reply-alles-knuet 1
+    cursor unchanged: yes
+    merge-confirmation lines in the channel log: 1
+
+--- adversarial: re-hand the SUPERSEDED generation-1 capture at the same reused sequence
+    error: result does not continue the current cursor for alles-knuet
+    exit=1
+    cursor unchanged: yes
