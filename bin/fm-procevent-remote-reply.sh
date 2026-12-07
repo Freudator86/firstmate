@@ -127,6 +127,11 @@ source_id() {
 }
 
 cursor_path() { printf '%s/%s.cursor\n' "$CURSOR_DIR" "$1"; }
+# A receipt is evidence that this exact result was already ingested at this
+# sequence, and nothing more. Sequences restart on registration, so the slot is
+# reused: stored content that differs belongs to another generation and means
+# "not yet ingested", never a conflict. Refusing a result that does not belong
+# at the current cursor is cmd_ingest's continuity check alone.
 ingest_receipt_path() { printf '%s/%s.%s.ingested\n' "$CURSOR_DIR" "$1" "$2"; }
 retirement_count_path() { printf '%s/%s.retirements\n' "$CURSOR_DIR" "$1"; }
 mirrored_source_path() { printf '%s/.remote-reply-mirrored-%s\n' "$STATE" "$1"; }
@@ -213,7 +218,7 @@ ingest_receipt_matches() { # <id> <sequence> <result>
   case "$stored" in *[!A-Fa-f0-9]*|'') die "remote reply ingestion receipt is malformed: $path" ;; esac
   [ "${#stored}" -eq 64 ] || die "remote reply ingestion receipt is malformed: $path"
   actual=$(sha256_file "$3") || die "cannot hash remote reply result"
-  [ "$stored" = "$actual" ] || die "remote reply generation conflicts with its ingestion receipt"
+  [ "$stored" = "$actual" ]
 }
 
 write_ingest_receipt() { # <id> <sequence> <result>
@@ -221,10 +226,7 @@ write_ingest_receipt() { # <id> <sequence> <result>
   mkdir -p "$CURSOR_DIR" || return 1
   chmod 700 "$CURSOR_DIR" 2>/dev/null || true
   path=$(ingest_receipt_path "$id" "$seq")
-  if [ -e "$path" ] || [ -L "$path" ]; then
-    ingest_receipt_matches "$id" "$seq" "$result"
-    return $?
-  fi
+  [ ! -L "$path" ] || return 1
   hash=$(sha256_file "$result") || return 1
   tmp=$(umask 077; mktemp "$CURSOR_DIR/.ingested.XXXXXX") || return 1
   printf 'result_sha256=%s\n' "$hash" > "$tmp" \

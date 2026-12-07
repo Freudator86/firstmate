@@ -157,6 +157,73 @@ delta_cadence_case default '' 0.5
 delta_cadence_case override 0.07 0.07
 
 ADAPTER="$ROOT/bin/fm-procevent-remote-reply.sh"
+# A registration can restart its sequence while a receipt from the earlier
+# generation still occupies the reused slot. Exercise handle against real reader
+# deltas and a separate parent, with no listener racing the reused sequence.
+receipt_identity_case() {
+  local PARENT="$TMP_ROOT/receipt-parent" REMOTE="$TMP_ROOT/receipt-remote" out receipts
+  local inbox slot
+  mkdir -p "$PARENT/data" "$PARENT/state/remote-replies" "$REMOTE/state"
+  printf '%s\n' "- ios - receipt test (host: remote-mac; root: $ROOT; home: $REMOTE; scope: test; projects: alpha; added 2026-08-02)" \
+    > "$PARENT/data/secondmates.md"
+  inbox="$PARENT/state/procevent-inbox"
+  slot="$PARENT/state/remote-replies/ios.1.ingested"
+  mkdir -p "$inbox"
+  printf 'remote-reply\n' > "$inbox/remote-reply-ios.1.adapter"
+  printf 'done: historical reply\n' > "$REMOTE/state/parent-replies.status"
+  remote_env "$ADAPTER" source ios > "$TMP_ROOT/receipt-old.result"
+  remote_env "$ADAPTER" ingest ios "$TMP_ROOT/receipt-old.result" >/dev/null
+  # The earlier generation's receipt survives into the reused sequence.
+  printf 'result_sha256=%s\n' "$(sha256_file "$TMP_ROOT/receipt-old.result")" > "$slot"
+  printf 'done: pending reply after re-registration\n' >> "$REMOTE/state/parent-replies.status"
+  remote_env "$ADAPTER" source ios > "$TMP_ROOT/receipt-new.result"
+  cp "$TMP_ROOT/receipt-new.result" "$inbox/remote-reply-ios.1.result"
+  out=$(remote_env "$ADAPTER" handle ios 1 "$TMP_ROOT/receipt-new.result" 2>&1) \
+    || fail "valid reused-sequence delta stranded: $out"
+  assert_contains "$out" 'appended=1' "reused sequence did not ingest its pending reply"
+  assert_contains "$out" 'handled: remote-reply-ios 1' "reused sequence was not acknowledged"
+  assert_present "$PARENT/state/procevent/remote-reply-ios.source" "reused sequence did not re-arm"
+  cp "$PARENT/state/remote-replies/ios.cursor" "$TMP_ROOT/receipt-cursor"
+  out=$(remote_env "$ADAPTER" handle ios 1 "$TMP_ROOT/receipt-new.result" 2>&1) \
+    || fail "an exact replay was refused: $out"
+  assert_contains "$out" 'appended=0' "receipt replay was not deduplicated"
+  cmp -s "$TMP_ROOT/receipt-cursor" "$PARENT/state/remote-replies/ios.cursor" \
+    || fail "receipt replay changed the cursor"
+  [ "$(grep -cF 'done: pending reply after re-registration' "$PARENT/state/ios.status")" -eq 1 ] \
+    || fail "pending reply was not ingested exactly once"
+  # A genuinely stale delta is refused by the one cursor continuity check, and
+  # a receipt from a superseded generation cannot make it look ingested.
+  if remote_env "$ADAPTER" handle ios 1 "$TMP_ROOT/receipt-old.result" > "$TMP_ROOT/receipt-stale.out" 2>&1; then
+    fail "a stale delta was accepted at the reused sequence"
+  fi
+  assert_grep 'result does not continue the current cursor for ios' "$TMP_ROOT/receipt-stale.out" \
+    "a stale delta lost its continuity refusal"
+  cmp -s "$TMP_ROOT/receipt-cursor" "$PARENT/state/remote-replies/ios.cursor" \
+    || fail "a stale delta changed the cursor"
+  # Cursor loss without retirement re-arms at the empty cursor. The reused
+  # sequence must ingest that whole-log recapture instead of stranding.
+  rm -f "$PARENT/state/remote-replies/ios.cursor"
+  printf 'done: reply after cursor loss\n' >> "$REMOTE/state/parent-replies.status"
+  remote_env "$ADAPTER" source ios > "$TMP_ROOT/receipt-recapture.result"
+  assert_grep 'from_offset=0' "$TMP_ROOT/receipt-recapture.result" \
+    "the cursor-loss recapture did not restart at the empty cursor"
+  cp "$TMP_ROOT/receipt-recapture.result" "$inbox/remote-reply-ios.1.result"
+  rm -f "$inbox/remote-reply-ios.1.handled"
+  out=$(remote_env "$ADAPTER" handle ios 1 "$TMP_ROOT/receipt-recapture.result" 2>&1) \
+    || fail "cursor loss stranded the reused sequence: $out"
+  assert_contains "$out" 'appended=1' "the cursor-loss recapture did not ingest its new reply"
+  [ "$(grep -cF 'done: pending reply after re-registration' "$PARENT/state/ios.status")" -eq 1 ] \
+    || fail "the cursor-loss recapture duplicated an already mirrored reply"
+  [ "$(grep -cF 'done: reply after cursor loss' "$PARENT/state/ios.status")" -eq 1 ] \
+    || fail "the cursor-loss recapture did not mirror its new reply exactly once"
+  # Every generation above reused sequence 1, so the slot holds one receipt.
+  receipts=$(find "$PARENT/state/remote-replies" -maxdepth 1 -name 'ios.*.ingested' | wc -l | tr -d ' ')
+  [ "$receipts" -eq 1 ] || fail "receipts accumulated beyond the reused slot: $receipts"
+  assert_present "$slot" "the reused sequence lost its ingestion receipt"
+  pass "a reused sequence ingests past a stale receipt, replays deduplicate, stale deltas refuse, and receipts stay bounded"
+}
+receipt_identity_case
+
 SID=$(remote_env "$ADAPTER" source-id ios)
 out=$(remote_env "$ADAPTER" arm ios)
 assert_contains "$out" "armed: $SID offset=0" "remote reply source was not armed at the empty cursor"
