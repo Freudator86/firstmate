@@ -1763,6 +1763,9 @@ families_for_changed_path() {
       printf '%s\n' backend-dispatch
       printf '%s\n' watcher-wake-lock
       printf '%s\n' live-harness-optin
+      # Only this standalone-family script drives a grown archive and stale
+      # sender locks through the real remote enqueue inside its send budget.
+      printf '%s\n' "__script__:fm-send-remote-delivery.test.sh"
       ;;
     bin/fm-bearings-snapshot.sh|bin/fm-fleet-snapshot.sh|bin/fm-fleet-view.sh|bin/fm-contributions.sh|bin/fm-contributions.jq|\
     bin/fm-home-summary-refresh.sh)
