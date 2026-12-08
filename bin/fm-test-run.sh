@@ -1756,13 +1756,16 @@ families_for_changed_path() {
       printf '%s\n' pure-contract-unit
       printf '%s\n' live-harness-optin
       ;;
-    bin/fm-task-inbox-lib.sh)
+    bin/fm-task-inbox-lib.sh|bin/fm-task-inbox-record.py)
       # The steering-inbox record/doorbell/ladder owner: fm-send's data plane
       # (backend-dispatch), the watcher's re-ring check (watcher-wake-lock),
       # and the live doorbell guard against real harnesses.
       printf '%s\n' backend-dispatch
       printf '%s\n' watcher-wake-lock
       printf '%s\n' live-harness-optin
+      # Only this standalone-family script drives a grown archive and stale
+      # sender locks through the real remote enqueue inside its send budget.
+      printf '%s\n' "__script__:fm-send-remote-delivery.test.sh"
       ;;
     bin/fm-bearings-snapshot.sh|bin/fm-fleet-snapshot.sh|bin/fm-fleet-view.sh|bin/fm-contributions.sh|bin/fm-contributions.jq|\
     bin/fm-home-summary-refresh.sh)

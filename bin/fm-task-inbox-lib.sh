@@ -44,10 +44,12 @@
 #   <exact message text; newlines are legal; a marked secondmate request keeps
 #    its from-firstmate marker and corr token verbatim in this body>
 #
-# Sequence numbers are never reused within a task: allocation scans both the
-# inbox root and handled/, so a message is processed at most once per worker
-# lifetime even if every doorbell is duplicated. Concurrent writers serialize
-# on .seq.lock; the worst racing outcome is ordering, never loss.
+# Sequence allocation and exact-body deduplication use the private index owned
+# by bin/fm-task-inbox-record.py (Python 3 + standard-library sqlite3 required).
+# It imports legacy root and handled/ records once, then uses indexed lookups
+# and a durable high-water mark without scanning the archive. All inbox writers
+# use that helper; concurrent writers serialize on .seq.lock, whose existing
+# dead-owner recovery also handles a transport-killed sender.
 #
 # Re-ring ladder (fm_task_inbox_due_action): an unhandled message older than
 # FM_TASK_INBOX_GRACE_SECS is due one delivery attempt per grace period; an
@@ -103,7 +105,6 @@ _FM_TASK_INBOX_LIB_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=/dev/null
 . "$_FM_TASK_INBOX_LIB_DIR/fm-backend.sh"
 
-FM_TASK_INBOX_SCHEMA='fm-task-inbox.v1'
 FM_TASK_INBOX_GRACE_DEFAULT=90
 FM_TASK_INBOX_RING_MAX_DEFAULT=3
 FM_TASK_INBOX_BUSY_MAX_DEFAULT=2
@@ -171,18 +172,14 @@ fm_task_inbox_seq_of() {  # <basename>
   printf '%s' "$((10#$n))"
 }
 
-# Next unused sequence, scanning the inbox root AND handled/ so an
-# acknowledged sequence is never reissued. Caller must hold .seq.lock.
-fm_task_inbox_next_seq() {  # <inbox-dir>
-  local dir=$1 max=0 d f n
-  for d in "$dir" "$dir/handled"; do
-    for f in "$d"/*.msg; do
-      [ -e "$f" ] || continue
-      n=$(fm_task_inbox_seq_of "${f##*/}") || continue
-      [ "$n" -le "$max" ] || max=$n
-    done
-  done
-  printf '%03d' "$((max + 1))"
+
+# The record helper is the only reader and writer of the record format, so an
+# inbox is unusable on a host without it. Name the requirement rather than
+# leaving a bare "python3: command not found" on the steering plane.
+fm_task_inbox_require_python3() {
+  command -v python3 > /dev/null 2>&1 && return 0
+  printf 'error: the steering inbox requires python3 with its standard-library sqlite3 module (bin/fm-task-inbox-record.py); none is on PATH\n' >&2
+  return 1
 }
 
 fm_task_inbox_lock_acquire() {  # <lock-path>
@@ -201,33 +198,16 @@ fm_task_inbox_lock_acquire() {  # <lock-path>
   done
 }
 
-# Write one record into the next sequence slot: temp-write, then atomic
-# rename. Prints the record path. Caller must hold .seq.lock.
-_fm_task_inbox_write_record_locked() {  # <inbox-dir> <text> [delivery-mode]
-  local dir=$1 text=$2 delivery_mode=${3:-} seq tmp rec status=0
-  seq=$(fm_task_inbox_next_seq "$dir")
-  rec="$dir/$seq.msg"
-  tmp=$(mktemp "$dir/.staging.XXXXXX") || return 1
-  {
-    printf 'schema=%s\n' "$FM_TASK_INBOX_SCHEMA"
-    printf 'at=%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
-    case "$text" in
-      *$'\n') : ;;
-      *) printf 'body-terminator=1\n' ;;
-    esac
-    [ "$delivery_mode" != fire-and-forget ] || printf 'delivery=fire-and-forget\n'
-    printf -- '--\n'
-    case "$text" in
-      *$'\n') printf '%s' "$text" ;;
-      *) printf '%s\n' "$text" ;;
-    esac
-  } > "$tmp" && mv "$tmp" "$rec" || status=1
-  [ "$status" -eq 0 ] || { rm -f "$tmp"; return 1; }
-  printf '%s' "$rec"
+# Write one record into the next sequence slot through the indexed publisher.
+# Prints the record path. Caller must hold .seq.lock.
+_fm_task_inbox_write_record_locked() {  # <inbox-dir> <text> [delivery-mode] [idempotent]
+  fm_task_inbox_require_python3 || return 1
+  printf '%s' "$2" | python3 "$_FM_TASK_INBOX_LIB_DIR/fm-task-inbox-record.py" \
+    write "$1" "${3:-}" "${4:-0}"
 }
 
-# Durably enqueue one steer: temp-write, then atomic rename into the next
-# sequence slot. Prints the record path. Fails without a partial record.
+# Durably enqueue one steer into the next sequence slot: temp-write, then
+# atomic publication. Prints the record path. Fails without a partial record.
 fm_task_inbox_write() {  # <state-dir> <task-id> <text> [delivery-mode]
   local state=$1 task=$2 text=$3 delivery_mode=${4:-} dir lock rec status=0
   dir=$(fm_task_inbox_dir "$state" "$task")
@@ -252,78 +232,22 @@ fm_task_inbox_write() {  # <state-dir> <task-id> <text> [delivery-mode]
 # local plane keeps plain fm_task_inbox_write: its outcome is synchronous, so
 # a repeated identical local steer is a deliberate new instruction.
 fm_task_inbox_write_idempotent() {  # <state-dir> <task-id> <text> [delivery-mode]
-  local state=$1 task=$2 text=$3 delivery_mode=${4:-} dir lock want have f rec='' status=0
+  local state=$1 task=$2 text=$3 delivery_mode=${4:-} dir lock rec status=0
   dir=$(fm_task_inbox_dir "$state" "$task")
   mkdir -p "$dir/handled" || return 1
   lock="$dir/.seq.lock"
   fm_task_inbox_lock_acquire "$lock" || return 1
-  if want=$(mktemp "$dir/.dedup.XXXXXX") && have=$(mktemp "$dir/.dedup.XXXXXX"); then
-    if printf '%s' "$text" > "$want"; then
-      for f in "$dir"/*.msg "$dir/handled"/*.msg; do
-        if [ ! -e "$f" ]; then
-          case "$f" in
-            "$dir"/*.msg)
-              f="$dir/handled/${f##*/}"
-              [ -e "$f" ] || continue
-              ;;
-            *) continue ;;
-          esac
-        fi
-        if [ "$delivery_mode" = fire-and-forget ]; then
-          fm_task_inbox_is_fire_and_forget "$f" || continue
-        elif fm_task_inbox_is_fire_and_forget "$f"; then
-          continue
-        fi
-        if ! fm_task_inbox_body "$f" > "$have" 2>/dev/null; then
-          case "$f" in
-            "$dir"/*.msg)
-              f="$dir/handled/${f##*/}"
-              fm_task_inbox_body "$f" > "$have" 2>/dev/null || continue
-              ;;
-            *) continue ;;
-          esac
-        fi
-        cmp -s "$want" "$have" || continue
-        [ ! -e "$dir/handled/${f##*/}" ] || f="$dir/handled/${f##*/}"
-        rec=$f
-        break
-      done
-    else
-      status=1
-    fi
-    rm -f "$want" "$have"
-  else
-    rm -f "${want:-}" 2>/dev/null || true
-    status=1
-  fi
-  if [ "$status" -eq 0 ] && [ -z "$rec" ]; then
-    rec=$(_fm_task_inbox_write_record_locked "$dir" "$text" "$delivery_mode") || status=1
-  fi
+  rec=$(_fm_task_inbox_write_record_locked "$dir" "$text" "$delivery_mode" 1) || status=1
   fm_lock_release "$lock"
   [ "$status" -eq 0 ] || return 1
   printf '%s' "$rec"
 }
 
-# The exact enqueued text back out of a record.
+# The exact enqueued text back out of a record, including legacy records with
+# no final newline. The record helper owns byte decoding for reads and indexing.
 fm_task_inbox_body() {  # <record-path>
-  local meta body_offset synthetic total count
-  [ -f "$1" ] || return 1
-  meta=$(LC_ALL=C awk '
-    $0 == "body-terminator=1" { synthetic=1 }
-    { bytes += length($0) + 1 }
-    $0 == "--" { printf "%d\t%d\n", bytes, synthetic; exit }
-  ' "$1") || return 1
-  IFS=$(printf '\t') read -r body_offset synthetic <<EOF
-$meta
-EOF
-  case "$body_offset" in ''|*[!0-9]*) return 1 ;; esac
-  total=$(wc -c < "$1") || return 1
-  count=$((total - body_offset))
-  if [ "$synthetic" = 1 ]; then
-    [ "$count" -gt 0 ] || return 1
-    count=$((count - 1))
-  fi
-  dd if="$1" bs=1 skip="$body_offset" count="$count" 2>/dev/null
+  fm_task_inbox_require_python3 || return 1
+  python3 "$_FM_TASK_INBOX_LIB_DIR/fm-task-inbox-record.py" body "$1"
 }
 
 # The constant self-describing doorbell line for the inbox containing a record.

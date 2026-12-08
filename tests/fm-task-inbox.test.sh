@@ -29,10 +29,16 @@
 #   7. A fire-and-forget record stays outside the ladder, but one whose first
 #      ring did not land gets exactly one retry ring and never escalates. The
 #      retry waits while the worker has an open decision of its own.
+#   8. The sequence/dedup index is a cache, never an authority: records it does
+#      not know about advance the sequence instead of wedging the inbox, and a
+#      pruned record is a missed dedup candidate rather than an enqueue failure.
 set -u
 
 # shellcheck source=tests/wake-helpers.sh
 . "$(dirname "${BASH_SOURCE[0]}")/wake-helpers.sh"
+
+# shellcheck source=bin/fm-timeout-lib.sh
+. "$ROOT/bin/fm-timeout-lib.sh"
 
 WATCH="$ROOT/bin/fm-watch.sh"
 TMP_ROOT=$(fm_test_tmproot fm-task-inbox)
@@ -443,31 +449,176 @@ test_idempotent_write_dedups_exact_body() {
 }
 
 test_idempotent_write_follows_concurrent_ack() {
-  local state rec result count text
+  local state fb rec result count text rc=0
   state="$TMP_ROOT/idem-ack-race/state"; mkdir -p "$state"
+  fb="$TMP_ROOT/idem-ack-race/fakebin"; mkdir -p "$fb"
   text="acknowledge while dedup scans"
   rec=$(inbox_lib "$state" fm_task_inbox_write_idempotent "$state" t1 "$text") \
     || fail "race fixture write failed"
-  result=$(FM_STATE_OVERRIDE="$state" bash -c '
-    . "$1"
-    eval "$(declare -f fm_task_inbox_body | sed "1s/fm_task_inbox_body/_original_fm_task_inbox_body/")"
-    fm_task_inbox_body() {
-      candidate=$1
-      case "$candidate" in
-        */handled/*) ;;
-        *) mv "$candidate" "${candidate%/*}/handled/" || return 1
-           candidate="${candidate%/*}/handled/${candidate##*/}" ;;
-      esac
-      _original_fm_task_inbox_body "$candidate"
-    }
-    fm_task_inbox_write_idempotent "$2" t1 "$3"
-  ' _ "$ROOT/bin/fm-task-inbox-lib.sh" "$state" "$text") \
-    || fail "idempotent enqueue failed while acknowledgement moved its candidate"
+  # Land the acknowledgement inside the dedup candidate's read: the move
+  # happens after the candidate resolved to the inbox root and before its
+  # bytes are opened, which is the window a real worker ack hits.
+  cat > "$fb/python3" <<'PYACK'
+#!/usr/bin/env bash
+exec "$REAL_PYTHON" -c '
+import os, pathlib, runpy, sys
+original = pathlib.Path.read_bytes
+def read_bytes(self):
+    if str(self) == os.environ["ACK_RECORD"]:
+        pathlib.Path.read_bytes = original
+        os.rename(os.environ["ACK_RECORD"], os.environ["ACK_DEST"])
+    return original(self)
+pathlib.Path.read_bytes = read_bytes
+sys.argv.pop(0)
+runpy.run_path(sys.argv[0], run_name="__main__")
+' "$@"
+PYACK
+  chmod +x "$fb/python3"
+  ACK_RECORD="$rec" ACK_DEST="$state/t1.inbox/handled/${rec##*/}" \
+    REAL_PYTHON=$(command -v python3) PATH="$fb:$PATH" \
+    inbox_lib "$state" fm_task_inbox_write_idempotent "$state" t1 "$text" > "$state/result" 2>&1 || rc=$?
+  [ "$rc" -eq 0 ] || fail "an acknowledgement during the dedup read failed the enqueue:"$'\n'"$(cat "$state/result")"
+  result=$(cat "$state/result")
   [ "$result" = "$state/t1.inbox/handled/${rec##*/}" ] \
-    || fail "dedup did not follow the concurrently acknowledged record: $result"
+    || fail "dedup did not follow the record acknowledged mid-read: $result"
   count=$(find "$state/t1.inbox" -name '*.msg' | wc -l | tr -d ' ')
   [ "$count" = 1 ] || fail "acknowledgement racing dedup created a duplicate record"
-  pass "inbox: idempotent enqueue follows a record concurrently moved to handled"
+  # And the settled state, where the record is in handled/ before the lookup.
+  result=$(inbox_lib "$state" fm_task_inbox_write_idempotent "$state" t1 "$text")
+  [ "$result" = "$state/t1.inbox/handled/${rec##*/}" ] \
+    || fail "dedup did not resolve the completed acknowledgement"
+  count=$(find "$state/t1.inbox" -name '*.msg' | wc -l | tr -d ' ')
+  [ "$count" = 1 ] || fail "a settled acknowledgement was re-enqueued"
+  pass "inbox: idempotent enqueue follows a record acknowledged inside its dedup read"
+}
+
+# The production budget must cover the first legacy import as well as a warm
+# lookup. A FIFO replacing an unrelated archived body makes any later archive
+# body scan hang, proving the warm lookup does not depend on archive size.
+test_idempotent_large_archive() {
+  local state rec result
+  state="$TMP_ROOT/large-archive/state"; mkdir -p "$state/t1.inbox/handled"
+  python3 - "$state/t1.inbox/handled" <<'PYFIXTURE'
+from pathlib import Path
+import sys
+p = Path(sys.argv[1])
+for i in range(1, 6001):
+    body = str(i).encode() + b" " + b"x" * 4096
+    (p / f"{i:03}.msg").write_bytes(b"schema=fm-task-inbox.v1\nbody-terminator=1\n--\n" + body + b"\n")
+PYFIXTURE
+  # shellcheck disable=SC2016 # Expanded by the child shell.
+  rec=$(FM_STATE_OVERRIDE="$state" fm_run_timed 30 bash -c '
+    . "$1/bin/fm-task-inbox-lib.sh"
+    fm_task_inbox_write_idempotent "$2" t1 "new parent request"
+  ' _ "$ROOT" "$state") || fail "large archive exceeded the remote enqueue budget"
+  [ "$rec" = "$state/t1.inbox/6001.msg" ] || fail "legacy sequence high-water mark lost: $rec"
+  mv "$state/t1.inbox/handled/001.msg" "$state/saved.msg"
+  mkfifo "$state/t1.inbox/handled/001.msg"
+  # shellcheck disable=SC2016 # Expanded by the child shell.
+  result=$(FM_STATE_OVERRIDE="$state" fm_run_timed 30 bash -c '
+    . "$1/bin/fm-task-inbox-lib.sh"
+    fm_task_inbox_write_idempotent "$2" t1 "another parent request"
+  ' _ "$ROOT" "$state") || fail "warm lookup reread an unrelated archived body"
+  rm "$state/t1.inbox/handled/001.msg"
+  mv "$state/saved.msg" "$state/t1.inbox/handled/001.msg"
+  [ "$result" = "$state/t1.inbox/6002.msg" ] || fail "indexed sequence allocation lost its high-water mark"
+  mv "$rec" "$state/t1.inbox/handled/"
+  result=$(inbox_lib "$state" fm_task_inbox_write_idempotent "$state" t1 'new parent request')
+  [ "$result" = "$state/t1.inbox/handled/6001.msg" ] || fail "large-archive retry duplicated its instruction"
+  pass "inbox: legacy migration fits the remote budget; warm enqueue never scans archived bodies"
+}
+
+# The index is a cache, never an authority: records on disk the high-water mark
+# does not know about must not veto an enqueue vanilla would have accepted.
+test_lagging_index_does_not_wedge_the_inbox() {
+  local state rec
+  state="$TMP_ROOT/lagging-index/state"; mkdir -p "$state"
+  rec=$(inbox_lib "$state" fm_task_inbox_write "$state" t1 'indexed request') \
+    || fail "fixture write failed"
+  [ "$rec" = "$state/t1.inbox/001.msg" ] || fail "fixture record is not 001.msg: $rec"
+  # Slots an older scan-based writer allocated while the index stayed at 001.
+  printf 'schema=fm-task-inbox.v1\n--\nolder writer\n' > "$state/t1.inbox/002.msg"
+  printf 'schema=fm-task-inbox.v1\n--\nolder archived writer\n' > "$state/t1.inbox/handled/003.msg"
+  rec=$(inbox_lib "$state" fm_task_inbox_write "$state" t1 'after the older writer') \
+    || fail "a lagging index refused a write the records allow"
+  [ "$rec" = "$state/t1.inbox/004.msg" ] || fail "the write did not advance past the real records: $rec"
+  [ "$(inbox_lib "$state" fm_task_inbox_body "$rec")" = 'after the older writer' ] \
+    || fail "the advanced record is not byte-exact"
+  # The advance is durable: the next write continues from reality, and neither
+  # older record was overwritten.
+  rec=$(inbox_lib "$state" fm_task_inbox_write "$state" t1 'and the next one') \
+    || fail "the self-healed high-water mark did not persist"
+  [ "$rec" = "$state/t1.inbox/005.msg" ] || fail "sequence allocation regressed after self-healing: $rec"
+  [ "$(inbox_lib "$state" fm_task_inbox_body "$state/t1.inbox/002.msg")" = 'older writer' ] \
+    || fail "an older writer's record was overwritten"
+  pass "inbox: records the index does not know about advance the sequence instead of wedging it"
+}
+
+
+# A record pruned out of handled/ is a missed dedup candidate, never a failed
+# enqueue: the instruction still has to reach the worker.
+test_pruned_dedup_candidate_still_enqueues() {
+  local state r1 r2 rec
+  state="$TMP_ROOT/pruned-candidate/state"; mkdir -p "$state"
+  r1=$(inbox_lib "$state" fm_task_inbox_write_idempotent "$state" t1 'prunable request') \
+    || fail "fixture write failed"
+  mv "$r1" "$state/t1.inbox/handled/"
+  rm "$state/t1.inbox/handled/001.msg"
+  r2=$(inbox_lib "$state" fm_task_inbox_write_idempotent "$state" t1 'prunable request') \
+    || fail "a pruned dedup candidate must not fail the enqueue"
+  [ "$r2" = "$state/t1.inbox/002.msg" ] || fail "a pruned candidate should enqueue afresh, got $r2"
+  [ "$(inbox_lib "$state" fm_task_inbox_body "$r2")" = 'prunable request' ] \
+    || fail "the re-enqueued body is not byte-exact"
+  # The same holds during the first import: a record whose body is already gone
+  # keeps its sequence reservation instead of failing the whole migration.
+  state="$TMP_ROOT/pruned-migration/state"; mkdir -p "$state/t1.inbox/handled"
+  printf 'schema=fm-task-inbox.v1\n--\nkept\n' > "$state/t1.inbox/handled/001.msg"
+  ln -s "$state/gone.msg" "$state/t1.inbox/handled/002.msg"
+  rec=$(inbox_lib "$state" fm_task_inbox_write_idempotent "$state" t1 'after the pruned archive') \
+    || fail "a vanished archived record failed the first import"
+  [ "$rec" = "$state/t1.inbox/003.msg" ] || fail "import lost its sequence high-water mark: $rec"
+  rec=$(inbox_lib "$state" fm_task_inbox_write_idempotent "$state" t1 $'kept\n') \
+    || fail "import dropped a readable archived candidate"
+  [ "$rec" = "$state/t1.inbox/handled/001.msg" ] || fail "import stopped indexing at the vanished record: $rec"
+  pass "inbox: a vanished record is a missed dedup candidate, not an enqueue failure"
+}
+
+test_index_preserves_legacy_bytes_and_modes() {
+  local state body rec i=1
+  state="$TMP_ROOT/index-legacy-bytes/state"; mkdir -p "$state/t1.inbox/handled"
+  for body in 'request' $'request\n' $'request\n\n'; do
+    printf 'schema=fm-task-inbox.v1\n--\n%s' "$body" > "$state/t1.inbox/handled/00$i.msg"
+    i=$((i + 1))
+  done
+  i=1
+  for body in 'request' $'request\n' $'request\n\n'; do
+    rec=$(inbox_lib "$state" fm_task_inbox_write_idempotent "$state" t1 "$body")
+    [ "$rec" = "$state/t1.inbox/handled/00$i.msg" ] || fail "index collapsed legacy trailing newlines: $rec"
+    i=$((i + 1))
+  done
+  rec=$(inbox_lib "$state" fm_task_inbox_write_idempotent "$state" t1 request fire-and-forget)
+  [ "$rec" = "$state/t1.inbox/004.msg" ] || fail "index collapsed different delivery modes"
+  rec=$(inbox_lib "$state" fm_task_inbox_write_idempotent "$state" t1 request fire-and-forget)
+  [ "$rec" = "$state/t1.inbox/004.msg" ] || fail "fire-and-forget exact retry duplicated"
+  pass "inbox: legacy migration preserves every trailing newline and delivery mode"
+}
+
+test_idempotent_recovers_dead_sequence_lock() {
+  local state rec pid
+  state="$TMP_ROOT/dead-sequence-owner/state"; mkdir -p "$state/t1.inbox/handled"
+  # Let a real lock holder exit without release, as a killed send does.
+  FM_STATE_OVERRIDE="$state" bash -c '
+    . "$1/bin/fm-task-inbox-lib.sh"
+    fm_task_inbox_lock_acquire "$2/t1.inbox/.seq.lock" || exit 1
+    cat "$2/t1.inbox/.seq.lock/pid"
+  ' _ "$ROOT" "$state" > "$state/owner"
+  pid=$(cat "$state/owner")
+  ! kill -0 "$pid" 2>/dev/null || fail "fixture lock owner is still live"
+  rec=$(inbox_lib "$state" fm_task_inbox_write_idempotent "$state" t1 'after killed sender') \
+    || fail "dead sender lock blocked the next enqueue"
+  [ -f "$rec" ] || fail "stale-lock recovery lost the request"
+  [ ! -e "$state/t1.inbox/.seq.lock" ] || fail "recovered sequence lock was not released"
+  pass "inbox: the existing lock recovery reclaims a dead send owner without bypassing live locks"
 }
 
 test_handled_mv_dedups_by_sequence() {
@@ -1200,6 +1351,11 @@ test_ring_skips_dead_agent
 test_ring_submits_its_own_stuck_doorbell
 test_idempotent_write_dedups_exact_body
 test_idempotent_write_follows_concurrent_ack
+test_idempotent_large_archive
+test_idempotent_recovers_dead_sequence_lock
+test_index_preserves_legacy_bytes_and_modes
+test_lagging_index_does_not_wedge_the_inbox
+test_pruned_dedup_candidate_still_enqueues
 test_handled_mv_dedups_by_sequence
 test_concurrent_writers_never_clobber
 test_writer_retries_after_a_vanished_lock_collision

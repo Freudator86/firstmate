@@ -219,6 +219,47 @@ send_env() {  # <fakebin> <parent-home> <ssh-log> [extra env...] -- <cmd...>
     "$@"
 }
 
+test_remote_archive_and_dead_sender_locks() {
+  local dir fb ssh_log home rhome state rec pend corr rc=0
+  dir="$TMP_ROOT/archive-dead-sender"; mkdir -p "$dir"
+  fb=$(make_stubs "$dir"); ssh_log="$dir/ssh.log"
+  rhome=$(setup_remote_secondmate_home archive-dead-sender)
+  home=$(setup_remote_parent_home archive-dead-sender "$rhome")
+  state="$rhome/state/parent-route"
+  mkdir -p "$state/rsm.inbox/handled"
+  python3 - "$state/rsm.inbox/handled" <<'PYARCHIVE'
+from pathlib import Path
+import sys
+p = Path(sys.argv[1])
+for i in range(1, 6001):
+    (p / f"{i:03}.msg").write_bytes(b"schema=fm-task-inbox.v1\nbody-terminator=1\n--\n" + str(i).encode() + b" " + b"x" * 4096 + b"\n")
+PYARCHIVE
+  # Leave real sequence and endpoint locks owned by a now-exited process.
+  FM_STATE_OVERRIDE="$state" bash -c '
+    . "$1/bin/fm-task-inbox-lib.sh"
+    fm_task_inbox_lock_acquire "$(fm_meta_lock_path "$2/rsm.meta")" || exit 1
+    fm_task_inbox_lock_acquire "$2/rsm.inbox/.seq.lock"
+  ' _ "$ROOT" "$state" || fail "cannot seed interrupted sender locks"
+  send_env "$fb" "$home" "$ssh_log" \
+    "$SEND" rsm 'continue after the interrupted sender' > "$dir/out" 2> "$dir/err" || rc=$?
+  expect_code 0 "$rc" "archive enqueue must complete within the unchanged remote budget: $(cat "$dir/err")"
+  rec="$state/rsm.inbox/6001.msg"
+  [ -f "$rec" ] || fail "remote sender did not publish the instruction after stale-lock recovery"
+  pend=$(pending_record "$home")
+  [ -n "$(sed -n 's/^delivered_epoch=//p' "$pend")" ] || fail "remote enqueue did not confirm delivery"
+  # Use the record's own correlation field; filenames are transport-private.
+  corr=$(fm_pending_reply_get "$pend" corr_id)
+  [ -n "$corr" ] || fail "missing correlation on delivered remote request"
+  mv "$rec" "$state/rsm.inbox/handled/"
+  rc=0
+  send_env "$fb" "$home" "$ssh_log" FM_PENDING_REPLY_EXISTING_CORR="$corr" \
+    "$SEND" rsm 'continue after the interrupted sender' > "$dir/retry.out" 2> "$dir/retry.err" || rc=$?
+  expect_code 0 "$rc" "same-correlation resend must deduplicate: $(cat "$dir/retry.err")"
+  [ -z "$(remote_inbox_records "$rhome")" ] || fail "retry redelivered an acknowledged instruction"
+  [ ! -e "$state/rsm.inbox/.seq.lock" ] || fail "sequence lock remained after successful resend"
+  pass "fm-send remote: large archive and dead sender locks recover within budget; exact retry stays acknowledged"
+}
+
 test_remote_large_steer_uses_stdin() {
   local dir fb ssh_log home rhome rc rec
   dir="$TMP_ROOT/remote-large"; mkdir -p "$dir"
@@ -818,6 +859,7 @@ test_local_pending_does_not_close_resolve_key() {
   pass "fm-send local: an unconfirmed submit still never closes a --resolve-key decision"
 }
 
+test_remote_archive_and_dead_sender_locks
 test_remote_large_steer_uses_stdin
 test_remote_steer_lands_in_remote_inbox
 test_remote_rerun_is_idempotent

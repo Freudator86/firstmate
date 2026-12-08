@@ -326,6 +326,8 @@ A file at `~/.local/bin/fm-remote-entrypoint.sh` that is not Firstmate's own sym
 | At least one of | `claude`, `codex`, `opencode`, `pi`, `pi-signed`, `grok`, or `kimi` |
 | Additionally required on macOS | `lsof`, so the doctor and guard can prove which process owns the session socket |
 
+A remote home that receives steers also needs `python3` with its standard-library `sqlite3` module for its steering-inbox records; the [operational home layout](configuration.md#operational-home-layout-and-state) owns that requirement, and the required-tool probe above does not cover it.
+
 ## Provision a route
 
 1. Create and fill the normal secondmate charter first.
