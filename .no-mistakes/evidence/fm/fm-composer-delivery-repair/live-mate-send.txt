@@ -1,0 +1,5 @@
+## real fm-send.sh into a live Claude mate whose steering inbox already holds 6000 acknowledged 4 KiB records
+send: fm-gate-refuse: gate agent lifecycle permitted only against lab home /tmp/fm-lab.X7xAJG
+send: WARNING: watcher still down (same stale episode; last beat: never, grace 300s) - full banner already printed this episode.
+send exit=0 elapsed=2s
+record published: /tmp/fm-lab.X7xAJG/state/knut.inbox/6001.msg

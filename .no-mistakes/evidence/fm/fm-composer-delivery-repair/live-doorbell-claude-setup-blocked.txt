@@ -1,0 +1,16 @@
+not ok - claude (2.1.276 (Claude Code)): composer stayed visibly pending; the pane is not steerable
+#    Quick safety check: Is this a project you created or one you trust? (Like your own code, a well-known open source project, or work from your team). If not, take a moment to review what's in this folder first.
+#    Claude Code'll be able to read, edit, and execute files here.
+#    Security guide
+#    ❯ No, exit
+#      Yes, I trust this folder
+#    Enter to confirm · Esc to cancel
+not ok - live steering-inbox doorbell guard found failures above
+
+NOTE: this is a SETUP block, not a product failure. The repository's live doorbell
+guard launches the harness with the repo root as cwd, and the no-mistakes gate
+worktree is a path this machine's Claude has never trusted, so Claude Code parks on
+its workspace-trust dialog before any doorbell is judged. The same scenario was then
+driven live in a disposable marked lab home (a real primary checkout of this commit,
+trust pre-registered with bin/fm-claude-trust.sh --lab-home, private tmux socket):
+see live-mate-send.txt, live-mate-pane-after-steer.txt and live-stale-index-steer.txt.

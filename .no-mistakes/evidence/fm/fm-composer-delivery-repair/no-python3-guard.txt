@@ -1,0 +1,5 @@
+## adversarial: a steering host without python3 must name the requirement instead of a bare command-not-found
+python3 visible on the fixture PATH: none
+out: error: the steering inbox requires python3 with its standard-library sqlite3 module (bin/fm-task-inbox-record.py); none is on PATH
+write exit=1
+records left behind: none - no partial record

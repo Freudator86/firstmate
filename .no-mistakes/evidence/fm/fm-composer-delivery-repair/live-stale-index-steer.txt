@@ -1,0 +1,45 @@
+## adversarial: records the index has never seen (an older writer's slot) must not veto the next steer
+on disk: /tmp/fm-lab.X7xAJG/state/knut.inbox/6100.msg
+send: fm-gate-refuse: gate agent lifecycle permitted only against lab home /tmp/fm-lab.X7xAJG
+send: WARNING: queued wakes pending - drain them with bin/fm-wake-drain.sh before anything else.
+send exit=0 elapsed=2s
+records now: /tmp/fm-lab.X7xAJG/state/knut.inbox/6002.msg /tmp/fm-lab.X7xAJG/state/knut.inbox/6100.msg 
+mate acted on the second steer after 180s: acted2=yes acked=no
+older writer's record preserved: [--
+older scan-based writer slot]
+## after the second steer: both the new record and the index-unknown older slot were acted on and acknowledged
+inbox root: (empty - every record acknowledged)
+handled: 6002.msg (the new steer, allocated past the high-water mark) and 6100.msg (the older writer's record, never overwritten)
+marker: -rw-rw-r-- 1 quartermaster quartermaster 0 Dec  8 11:29 /tmp/fm-lab.X7xAJG/acted
+marker: -rw-rw-r-- 1 quartermaster quartermaster 0 Dec  8 11:30 /tmp/fm-lab.X7xAJG/acted2
+
+## live mate pane
+  Read 2 files, listed 3 directories, ran 5 shell commands
+● Captain, both waiting instructions are done and filed, and the "stopped responding" notification is cleared.
+  - Live check two: created /tmp/fm-lab.X7xAJG/acted2 as asked.
+  - The second waiting item (6100) carried no instruction — just an old leftover note — so I filed it without acting.
+  - The monitoring alert named the only worker record in this home, and that record points at this very session, which is alive and working. Nothing is stuck and no unfinished work was at risk, so I reconciled it and
+    acknowledged the notification.
+  One thing worth your eye: this home has no work queue file at all, so its own health summary reports itself invalid. Say the word if you want me to set that up.
+✻ Cogitated for 42s · done 11:30 AM
+● Stop hook feedback
+  Listed 1 directory, ran 2 shell commands
+● Captain, same alert fired again and I've cleared it, but it's worth naming rather than quietly absorbing a second time.
+  - No new instructions were waiting; the inbox is empty.
+  - The alert again names the single worker record in this home, which points at this very session — alive and working, nothing stuck, no unfinished work at risk.
+  - The cause of the repeat: that record never gets a progress entry, so the monitor keeps timing it out and re-raising the same alert. It will keep recurring on its own.
+  If you want it to stop, the choice is yours: either retire that stale worker record, since the session it points at is this one, or set up this home's missing work queue so its health check stops reporting itself
+  invalid. I haven't touched either, as both change durable records.
+✻ Baked for 17s · done 11:31 AM
+● Stop hook feedback
+  Ran 2 shell commands
+● Captain, shipshape. (Third identical alert on the same healthy worker record, inbox empty — cleared again; it will keep repeating until you pick one of the two fixes I named.)
+✻ Cogitated for 7s · done 11:32 AM
+● Stop hook feedback
+  Ran 2 shell commands
+● Captain, shipshape. (Fourth identical alert, inbox still empty, cleared — awaiting your call on which of the two fixes to apply.)
+✻ Churned for 7s · done 11:33 AM
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+❯ 
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏵⏵ accept edits on (shift+tab to cycle) · ← for agents

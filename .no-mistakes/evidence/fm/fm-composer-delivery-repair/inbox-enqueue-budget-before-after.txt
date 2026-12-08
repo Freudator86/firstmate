@@ -1,0 +1,11 @@
+## BASE e8bd12ce - old scan-based idempotent enqueue, 6000-record archive, 30s remote budget
+exit=124 elapsed=30s record=
+=> TIMED OUT at the 30s budget: no record published, caller reports delivery unconfirmed
+records published in inbox root: 0
+
+## HEAD e013f530 - indexed enqueue, same fixture, same budget
+exit=0 elapsed=0s record=/tmp/fm-inbox-regress.sFtISD/head-state/t1.inbox/6001.msg
+body back out: [continue the marketplace verification watch]
+
+## HEAD warm second send (index already built)
+exit=0 elapsed=0s record=/tmp/fm-inbox-regress.sFtISD/head-state/t1.inbox/6002.msg
