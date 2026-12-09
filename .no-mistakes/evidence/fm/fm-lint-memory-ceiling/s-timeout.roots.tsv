@@ -1,0 +1,22 @@
+format	fm-lint-roots-v1
+meta	shellcheck_version	0.11.0
+meta	platform	Linux x86_64
+meta	image_os	unknown
+meta	image_version	unknown
+meta	mode	full
+meta	partition	all
+meta	jobs	1
+meta	memory_available_kib	23560612
+meta	memory_reserve_kib	2097152
+meta	memory_jobs_bound	1
+meta	bounds_enforced	1
+meta	root_deadline_seconds	3
+meta	root_kill_grace_seconds	5
+meta	root_memory_limit_kib	16777216
+meta	timing_mechanism	perl
+begin	1	bin/fm-pr-merge.sh	0	full	1796777824610
+end	1	bin/fm-pr-merge.sh	0	full	1796777824610	1796777827690	3080	124	timeout	unavailable	1
+meta	roots_begun	1
+meta	roots_completed	1
+meta	roots_unfinished	0
+meta	result_exit	124

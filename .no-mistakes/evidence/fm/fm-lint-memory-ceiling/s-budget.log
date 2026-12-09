@@ -1,0 +1,57 @@
+## jobs capped by memory budget (budget ~3 GiB, limit 2 GiB, --jobs 2 requested)
++ FM_LINT_MEMORY_RESERVE_KIB=20390506 FM_LINT_ROOT_MEMORY_KIB=2097152 bin/fm-lint.sh --jobs 2 --telemetry /home/quartermaster/.no-mistakes/evidence/01M9C4D7CQTJ92CES94GJ0VHSJ/s-jobs.tsv bin/fm-timeout-lib.sh bin/fm-lint-workflows.sh
+fm-lint.sh: ShellCheck 0.11.0 (pinned 0.11.0)
+fm-lint.sh: full ShellCheck extended analysis enabled
+fm-lint.sh: jobs=1, not 2: (MemAvailable 23534832 KiB - reserve 20390506 KiB) / per-file limit 2097152 KiB holds 1 concurrent root(s).
+exit=0
+
+meta	jobs	1
+meta	memory_available_kib	23534832
+meta	memory_reserve_kib	20390506
+meta	memory_jobs_bound	1
+
+## limit lowered when budget (~1 GiB) is below the 16 GiB default; heavy root fails by name
++ FM_LINT_MEMORY_RESERVE_KIB=22486899 bin/fm-lint.sh bin/fm-pr-merge.sh
+fm-lint.sh: ShellCheck 0.11.0 (pinned 0.11.0)
+fm-lint.sh: full ShellCheck extended analysis enabled
+fm-lint.sh: lowering the per-file memory limit from 16777216 KiB to 1049902 KiB: MemAvailable 23536801 KiB minus the 22486899 KiB reserve; roots that need more fail by name.
+fm-lint.sh: jobs=1, not 2: (MemAvailable 23536801 KiB - reserve 22486899 KiB) / per-file limit 1049902 KiB holds 1 concurrent root(s).
+fm-lint: end bin/fm-pr-merge.sh reason=memory rc=251 duration_ms=8435 rss_kib=705608
+shellcheck: out of memory
+fm-lint: FAILED bin/fm-pr-merge.sh: exceeded the per-file memory limit of 1049902 KiB address space (FM_LINT_ROOT_MEMORY_KIB), peak RSS 705608 KiB; not analysed, not counted clean
+fm-lint.sh: 1 root(s) could not be analysed and fail lint:
+fm-lint: FAILED bin/fm-pr-merge.sh: exceeded the per-file memory limit of 1049902 KiB address space (FM_LINT_ROOT_MEMORY_KIB), peak RSS 705608 KiB; not analysed, not counted clean
+exit=251
+
+## refusal when budget < 512 MiB
++ FM_LINT_MEMORY_RESERVE_KIB=23444977 bin/fm-lint.sh bin/fm-timeout-lib.sh
+fm-lint.sh: ShellCheck 0.11.0 (pinned 0.11.0)
+fm-lint.sh: full ShellCheck extended analysis enabled
+fm-lint.sh: refusing to start: MemAvailable 23544864 KiB minus the 23444977 KiB reserve (FM_LINT_MEMORY_RESERVE_KIB) leaves under 512 MiB for ShellCheck.
+exit=2
+
+## FM_LINT_REQUIRE_BOUNDS=0 opt-out warns
++ FM_LINT_REQUIRE_BOUNDS=0 bin/fm-lint.sh bin/fm-timeout-lib.sh
+fm-lint.sh: ShellCheck 0.11.0 (pinned 0.11.0)
+fm-lint.sh: full ShellCheck extended analysis enabled
+fm-lint.sh: WARNING: per-file limits disabled by FM_LINT_REQUIRE_BOUNDS=0; one ShellCheck process can exhaust host memory.
+exit=0
+
+## invalid FM_LINT_REQUIRE_BOUNDS refused
++ FM_LINT_REQUIRE_BOUNDS=yes bin/fm-lint.sh bin/fm-timeout-lib.sh
+fm-lint.sh: ShellCheck 0.11.0 (pinned 0.11.0)
+fm-lint.sh: full ShellCheck extended analysis enabled
+fm-lint.sh: FM_LINT_REQUIRE_BOUNDS must be 0 or 1, got yes.
+exit=2
+
+## CI-style FM_LINT_REQUIRE_BOUNDS=1 clean light root passes bounded
++ FM_LINT_REQUIRE_BOUNDS=1 bin/fm-lint.sh --telemetry /home/quartermaster/.no-mistakes/evidence/01M9C4D7CQTJ92CES94GJ0VHSJ/s-required.tsv bin/fm-timeout-lib.sh
+fm-lint.sh: ShellCheck 0.11.0 (pinned 0.11.0)
+fm-lint.sh: full ShellCheck extended analysis enabled
+fm-lint.sh: jobs=1, not 2: (MemAvailable 23548292 KiB - reserve 2097152 KiB) / per-file limit 16777216 KiB holds 1 concurrent root(s).
+exit=0
+
+meta	jobs	1
+meta	bounds_enforced	1
+meta	root_memory_limit_kib	16777216
+end	1	bin/fm-timeout-lib.sh	0	full	1796777853274	1796777853389	115	0	ok	27848	1

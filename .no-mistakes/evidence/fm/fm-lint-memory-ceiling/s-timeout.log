@@ -1,0 +1,11 @@
+++ env -u FM_LINT_REQUIRE_BOUNDS -u CI -u GITHUB_ACTIONS FM_LINT_ROOT_SECONDS=3 FM_LINT_JOBS=1 bin/fm-lint.sh --telemetry /home/quartermaster/.no-mistakes/evidence/01M9C4D7CQTJ92CES94GJ0VHSJ/s-timeout.tsv bin/fm-pr-merge.sh
+fm-lint.sh: ShellCheck 0.11.0 (pinned 0.11.0)
+fm-lint.sh: full ShellCheck extended analysis enabled
+fm-lint: end bin/fm-pr-merge.sh reason=timeout rc=124 duration_ms=3080 rss_kib=unavailable
+fm-lint: FAILED bin/fm-pr-merge.sh: exceeded the per-file time limit of 3s (FM_LINT_ROOT_SECONDS); not analysed, not counted clean
+fm-lint.sh: 1 root(s) could not be analysed and fail lint:
+fm-lint: FAILED bin/fm-pr-merge.sh: exceeded the per-file time limit of 3s (FM_LINT_ROOT_SECONDS); not analysed, not counted clean
+++ echo exit=124
+exit=124
++ pgrep -x shellcheck (after run)
+no leftover shellcheck process

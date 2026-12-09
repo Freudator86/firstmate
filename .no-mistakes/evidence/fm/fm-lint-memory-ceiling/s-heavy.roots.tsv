@@ -1,0 +1,34 @@
+format	fm-lint-roots-v1
+meta	shellcheck_version	0.11.0
+meta	platform	Linux x86_64
+meta	image_os	unknown
+meta	image_version	unknown
+meta	mode	full
+meta	partition	all
+meta	jobs	1
+meta	memory_available_kib	23547449
+meta	memory_reserve_kib	2097152
+meta	memory_jobs_bound	1
+meta	bounds_enforced	1
+meta	root_deadline_seconds	600
+meta	root_kill_grace_seconds	5
+meta	root_memory_limit_kib	16777216
+meta	timing_mechanism	perl
+begin	3	bin/fm-procevent.sh	0	full	1796777862490
+end	3	bin/fm-procevent.sh	0	full	1796777862490	1796777872183	9693	0	ok	2199880	1
+begin	4	bin/fm-pending-reply-lib.sh	0	full	1796777872184
+end	4	bin/fm-pending-reply-lib.sh	0	full	1796777872184	1796777891246	19062	0	ok	2211016	1
+begin	7	bin/fm-inactive-reconcile.sh	0	full	1796777891246
+end	7	bin/fm-inactive-reconcile.sh	0	full	1796777891246	1796777907454	16208	0	ok	2978932	1
+begin	1	bin/fm-pr-merge.sh	1	full	1796777907462
+end	1	bin/fm-pr-merge.sh	1	full	1796777907462	1796777931833	24371	0	ok	4694428	1
+begin	2	bin/fm-primary-boot.sh	1	full	1796777931833
+end	2	bin/fm-primary-boot.sh	1	full	1796777931833	1796777931899	66	2	error:2	4272	1
+begin	5	bin/fm-backlog-handoff.sh	1	full	1796777931900
+end	5	bin/fm-backlog-handoff.sh	1	full	1796777931900	1796777968109	36209	0	ok	5204316	1
+begin	6	bin/fm-bootstrap.sh	1	full	1796777968110
+end	6	bin/fm-bootstrap.sh	1	full	1796777968110	1796777995492	27382	0	ok	4011292	1
+meta	roots_begun	7
+meta	roots_completed	7
+meta	roots_unfinished	0
+meta	result_exit	2
