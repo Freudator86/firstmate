@@ -1,0 +1,40 @@
+schema=fm-task-inbox.v1
+at=2026-12-13T19:26:51Z
+--
+retain exact body
+
+Handled retry resolves to existing record: 001.msg
+schema=fm-task-inbox.v1
+at=2026-12-13T19:26:52Z
+body-terminator=1
+--
+fresh steer after archive growth
+Fresh enqueue succeeded with 5000 unrelated archived records; syscall trace shows no archive enumeration or historical-body opens.
+ingested: ios appended=1 offset=23
+ingested: ios appended=1 offset=65
+registered: remote-reply-ios (remote-reply)
+armed: remote-reply-ios offset=65
+handled: remote-reply-ios 1
+ingested: ios appended=0 offset=65
+registered: remote-reply-ios (remote-reply)
+armed: remote-reply-ios offset=65
+already-handled: remote-reply-ios 1
+error: result does not continue the current cursor for ios
+done: historical reply
+done: pending reply after re-registration
+ingested: ios appended=1 offset=95
+registered: remote-reply-ios (remote-reply)
+armed: remote-reply-ios offset=95
+handled: remote-reply-ios 1
+done: historical reply
+done: pending reply after re-registration
+done: reply after cursor loss
+Selected store: /home/quartermaster/.no-mistakes/worktrees/d2d8bc055eaf/01M9RCNYPF5SM3TF113TAJ3P4K/.test-phase-tmp/live.1rgbCf/store-a
+Ambient credentials removed
+Selected store: /home/quartermaster/.no-mistakes/worktrees/d2d8bc055eaf/01M9RCNYPF5SM3TF113TAJ3P4K/.test-phase-tmp/live.1rgbCf/store-b
+Ambient credentials removed
+profile=pool-a auth=unauthenticated:vendor-probe config_dir=/home/quartermaster/.no-mistakes/worktrees/d2d8bc055eaf/01M9RCNYPF5SM3TF113TAJ3P4K/.test-phase-tmp/live.1rgbCf/store-a
+auth: Claude named profile pool-a is not authenticated (unauthenticated:vendor-probe); authenticate that store before launching it.
+Disposable unauthenticated pool refused by real Claude auth probe.
+error: named Claude profiles cannot be combined with config/claude-account; choose per-task pools or the home-wide pin
+LIVE CHECKS COMPLETE
