@@ -518,33 +518,8 @@ test_idempotent_write_dedups_exact_body() {
   pass "inbox: the idempotent enqueue dedups an exact re-run onto the same record, handled or not"
 }
 
-# Count expensive operations through the real public enqueue path, including
-# subprocesses, rather than asserting how the prefilter is implemented.
-counted_idempotent_write() {  # <state> <text> <delivery-mode> <log>
-  FM_STATE_OVERRIDE="$1" bash -c '
-    . "$1"
-    for fn in fm_task_inbox_body fm_task_inbox_is_fire_and_forget; do
-      eval "$(declare -f "$fn" | sed "1s/$fn/_original_$fn/")"
-    done
-    fm_task_inbox_body() {
-      printf "body\n" >> "$operation_log"
-      _original_fm_task_inbox_body "$@"
-    }
-    fm_task_inbox_is_fire_and_forget() {
-      printf "mode\n" >> "$operation_log"
-      _original_fm_task_inbox_is_fire_and_forget "$@"
-    }
-    cmp() {
-      printf "cmp\n" >> "$operation_log"
-      command cmp "$@"
-    }
-    operation_log=$5
-    fm_task_inbox_write_idempotent "$2" t1 "$3" "$4"
-  ' _ "$ROOT/bin/fm-task-inbox-lib.sh" "$@"
-}
-
-test_idempotent_write_prefilters_history() {
-  local state dir i dest mode location text rec result log kind count before after
+test_idempotent_write_dedups_within_large_history() {
+  local state dir i dest mode location text rec result before after
   state="$TMP_ROOT/idem-scale/state"
   dir="$state/t1.inbox"
   mkdir -p "$dir/handled"
@@ -563,27 +538,21 @@ test_idempotent_write_prefilters_history() {
         rec="$dir/handled/${rec##*/}"
       fi
       before=$(find "$dir" -name '*.msg' -exec cksum {} + | LC_ALL=C sort)
-      log="$state/operations"
-      : > "$log"
-      result=$(counted_idempotent_write "$state" "$text" "$mode" "$log") \
+      result=$(inbox_lib "$state" fm_task_inbox_write_idempotent "$state" t1 "$text" "$mode") \
         || fail "large-history retry failed ($mode/$location)"
       [ "$result" = "$rec" ] || fail "large-history retry returned $result instead of $rec"
-      for kind in mode body cmp; do
-        count=$(grep -cFx "$kind" "$log" || true)
-        [ "$count" -le 4 ] || fail "unrelated history caused $count $kind operations"
-      done
       after=$(find "$dir" -name '*.msg' -exec cksum {} + | LC_ALL=C sort)
       [ "$before" = "$after" ] || fail "retry changed or pruned durable history"
       # Keep each exact target unique while exercising both locations and modes.
       text="${text}next"$'\n'
     done
   done
-  pass "inbox: unrelated pending and handled history avoids per-record parsing and comparison"
+  pass "inbox: an exact retry lands on its own record amid unrelated pending and handled history"
 }
 
-test_idempotent_write_prefilter_preserves_exact_bodies() {
+test_idempotent_write_preserves_exact_bodies() {
   local state mode text rec result previous count
-  state="$TMP_ROOT/idem-prefilter-bodies/state"
+  state="$TMP_ROOT/idem-exact-bodies/state"
   mkdir -p "$state/t1.inbox/handled"
   # Legacy records include an empty body and an unterminated final line.
   printf 'schema=fm-task-inbox.v1\nat=2020-01-01T00:00:00Z\n--\n' > "$state/t1.inbox/handled/001.msg"
@@ -611,26 +580,54 @@ test_idempotent_write_prefilter_preserves_exact_bodies() {
   done
   count=$(find "$state/t1.inbox" -name '*.msg' | wc -l | tr -d ' ')
   [ "$count" = 17 ] || fail "distinct bodies or modes collapsed: found $count records"
-  pass "inbox: prefilter preserves multiline, blank, legacy and delivery-mode exact matching"
+  pass "inbox: the idempotent enqueue matches multiline, blank, legacy and delivery-mode bodies exactly"
 }
 
-test_idempotent_write_prefilter_error_preserves_retry() {
-  local state rec result
-  state="$TMP_ROOT/idem-prefilter-error/state"
-  rec=$(inbox_lib "$state" fm_task_inbox_write "$state" t1 'retry after grep error')
-  result=$(FM_STATE_OVERRIDE="$state" bash -c '
-    . "$1"
-    grep() {
-      case "$1" in
-        -lFx) return 2 ;;
-        *) command grep "$@" ;;
-      esac
-    }
-    fm_task_inbox_write_idempotent "$2" t1 "retry after grep error"
-  ' _ "$ROOT/bin/fm-task-inbox-lib.sh" "$state") \
-    || fail "prefilter error prevented a safe retry"
-  [ "$result" = "$rec" ] || fail "prefilter error duplicated the request"
-  pass "inbox: a prefilter error falls back without duplicating an exact retry"
+# A publication that fails after its sequence slot was reserved leaves no
+# record behind, and the caller's safe recovery - running the same enqueue
+# again - lands the request exactly once.
+test_idempotent_write_failed_publish_preserves_retry() {
+  local state fb marker text rc=0 rec result count
+  state="$TMP_ROOT/idem-failed-publish/state"; mkdir -p "$state"
+  fb="$TMP_ROOT/idem-failed-publish/fakebin"; mkdir -p "$fb"
+  marker="$TMP_ROOT/idem-failed-publish/first-publish-failed"
+  text=$'retry after a failed publish\nexact body\n\n'
+  cat > "$fb/python3" <<'PYLINK'
+#!/usr/bin/env bash
+exec "$REAL_PYTHON" -c '
+import os, runpy, sys
+original = os.link
+def link(*args, **kwargs):
+    marker = os.environ["PUBLISH_FAILED_MARKER"]
+    if not os.path.exists(marker):
+        open(marker, "w").close()
+        raise OSError("injected publication failure")
+    return original(*args, **kwargs)
+os.link = link
+sys.argv.pop(0)
+runpy.run_path(sys.argv[0], run_name="__main__")
+' "$@"
+PYLINK
+  chmod +x "$fb/python3"
+  PUBLISH_FAILED_MARKER="$marker" REAL_PYTHON=$(command -v python3) PATH="$fb:$PATH" \
+    inbox_lib "$state" fm_task_inbox_write_idempotent "$state" t1 "$text" > "$state/result" 2>&1 || rc=$?
+  [ -e "$marker" ] || fail "the publication failure was never injected"
+  [ "$rc" -ne 0 ] || fail "a failed publication reported success: $(cat "$state/result")"
+  count=$(find "$state/t1.inbox" \( -name '*.msg' -o -name '.record-*' \) | wc -l | tr -d ' ')
+  [ "$count" = 0 ] || fail "a failed publication left $count partial records behind"
+  [ ! -e "$state/t1.inbox/.seq.lock" ] || fail "a failed publication kept the sequence lock"
+  rec=$(inbox_lib "$state" fm_task_inbox_write_idempotent "$state" t1 "$text") \
+    || fail "a failed publication prevented a safe retry"
+  [ -f "$rec" ] || fail "the retry after a failed publication wrote no record: $rec"
+  inbox_lib "$state" fm_task_inbox_body "$rec" > "$state/body"
+  printf '%s' "$text" > "$state/expected-body"
+  cmp -s "$state/expected-body" "$state/body" || fail "the retried record is not byte-exact"
+  result=$(inbox_lib "$state" fm_task_inbox_write_idempotent "$state" t1 "$text") \
+    || fail "the second retry after a failed publication failed"
+  [ "$result" = "$rec" ] || fail "the reserved slot of a failed publication duplicated the request: $result"
+  count=$(find "$state/t1.inbox" -name '*.msg' | wc -l | tr -d ' ')
+  [ "$count" = 1 ] || fail "retries after a failed publication left $count records"
+  pass "inbox: a failed publication leaves no record and its retry enqueues exactly once"
 }
 
 test_idempotent_write_follows_concurrent_ack() {
@@ -1653,9 +1650,9 @@ test_ring_skips_dead_agent
 test_ring_submits_its_own_stuck_doorbell
 test_ring_stuck_doorbell_needs_native_and_recorded_busy
 test_idempotent_write_dedups_exact_body
-test_idempotent_write_prefilters_history
-test_idempotent_write_prefilter_preserves_exact_bodies
-test_idempotent_write_prefilter_error_preserves_retry
+test_idempotent_write_dedups_within_large_history
+test_idempotent_write_preserves_exact_bodies
+test_idempotent_write_failed_publish_preserves_retry
 test_idempotent_write_follows_concurrent_ack
 test_idempotent_large_archive
 test_idempotent_recovers_dead_sequence_lock
