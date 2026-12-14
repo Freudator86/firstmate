@@ -2205,6 +2205,51 @@ test_require_bounds_refuses_when_enforcement_is_missing() {
   pass "FM_LINT_REQUIRE_BOUNDS refuses missing enforcement and proceeds when enforceable"
 }
 
+test_host_cap_opt_out_follows_enforced_bounds() {
+  local tmp fakebin fixture nocap_log out rc
+  if ! fm_lint_bounds_supported; then
+    pass "host ShellCheck cap opt-out (skipped: per-root bounds unsupported on this host)"
+    return 0
+  fi
+  tmp=$(fm_test_tmproot fm-lint-host-cap)
+  fakebin=$(fm_fakebin "$tmp")
+  nocap_log="$tmp/nocap.log"
+  fixture="$tmp/clean.sh"
+  printf '#!/usr/bin/env bash\nexit 0\n' > "$fixture"
+  cat > "$fakebin/shellcheck" <<'SH'
+#!/usr/bin/env bash
+if [ "${1:-}" = --version ]; then
+  printf 'ShellCheck - shell script analysis tool\nversion: 0.11.0\n'
+  exit 0
+fi
+printf '%s\n' "${FM_SHELLCHECK_NOCAP-unset}" >> "$FM_TEST_NOCAP_LOG"
+exit 0
+SH
+  chmod +x "$fakebin/shellcheck"
+
+  # Enforced per-root bounds make a host-level ShellCheck cap redundant, so
+  # the root's ShellCheck is told to skip it.
+  : > "$nocap_log"
+  rc=0
+  out=$(env -u FM_SHELLCHECK_NOCAP PATH="$fakebin:$PATH" FM_LINT_JOBS=1 \
+    FM_LINT_REQUIRE_BOUNDS=1 FM_TEST_NOCAP_LOG="$nocap_log" \
+    "$LINT" "$fixture" 2>&1) || rc=$?
+  [ "$rc" -eq 0 ] || fail "a bounded clean run failed"$'\n'"$out"
+  [ "$(cat "$nocap_log")" = 1 ] \
+    || fail "a bounded root did not receive FM_SHELLCHECK_NOCAP=1 (got '$(cat "$nocap_log")')"
+
+  # Without fm-lint's own bounds the host cap stays the protection.
+  : > "$nocap_log"
+  rc=0
+  out=$(env -u FM_SHELLCHECK_NOCAP PATH="$fakebin:$PATH" FM_LINT_JOBS=1 \
+    FM_LINT_REQUIRE_BOUNDS=0 FM_TEST_NOCAP_LOG="$nocap_log" \
+    "$LINT" "$fixture" 2>&1) || rc=$?
+  [ "$rc" -eq 0 ] || fail "an unbounded clean run failed"$'\n'"$out"
+  [ "$(cat "$nocap_log")" = unset ] \
+    || fail "an unbounded root received FM_SHELLCHECK_NOCAP (got '$(cat "$nocap_log")')"
+  pass "FM_SHELLCHECK_NOCAP reaches ShellCheck only under enforced per-root bounds"
+}
+
 test_pinned_shellcheck_memory_limit() {
   if ! pinned_ready; then
     pass "SKIP (ShellCheck $REQUIRED not resolved): pinned memory-envelope check"
@@ -2433,6 +2478,7 @@ test_parallelism_is_bounded_by_available_memory
 test_memory_evidence_outranks_findings_and_signal_reasons
 test_source_excerpt_with_oom_text_stays_findings
 test_require_bounds_refuses_when_enforcement_is_missing
+test_host_cap_opt_out_follows_enforced_bounds
 test_pinned_shellcheck_memory_limit
 test_sidecar_result_exit_reflects_final_status
 test_roots_sidecar_records_per_root_lifecycle

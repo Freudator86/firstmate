@@ -76,7 +76,8 @@
 # host accepts the memory limit. With FM_LINT_REQUIRE_BOUNDS=1, which CI sets,
 # a failed check refuses with a named error; unset, it warns and lints
 # unbounded (macOS cannot apply ulimit -v at all); FM_LINT_REQUIRE_BOUNDS=0
-# opts out with a warning.
+# opts out with a warning. Only under enforced bounds does each root's
+# ShellCheck get FM_SHELLCHECK_NOCAP=1, so a host wrapper's blanket cap still applies when unbounded.
 #
 # Under bounds, JOBS is capped at (MemAvailable - FM_LINT_MEMORY_RESERVE_KIB,
 # default 2 GiB) / FM_LINT_ROOT_MEMORY_KIB, read from /proc/meminfo at start,
@@ -252,8 +253,10 @@ fm_lint_exec_root() {  # <path> <stdout-file> <stderr-file> <rss-file> <seconds>
     # dies before its trap can signal the watchdog, the watchdog's parent-death
     # check still starts the same terminate-then-kill escalation; the worker
     # names itself as that owner before the launch, so a worker that dies while
-    # the watchdog is still starting is detected too.
-    ( FM_EXEC_TIMED_OWNER_PID=$$ exec "${FM_LINT_PERL_BIN:-perl}" -e 'setpgrp(0, 0) or die "setpgrp: $!"; exec @ARGV or die "exec: $!"' \
+    # the watchdog is still starting is detected too. FM_SHELLCHECK_NOCAP=1
+    # tells a host ShellCheck wrapper to skip its own blanket cap, which these
+    # enforced limits replace; the unbounded branch leaves the env untouched.
+    ( FM_EXEC_TIMED_OWNER_PID=$$ FM_SHELLCHECK_NOCAP=1 exec "${FM_LINT_PERL_BIN:-perl}" -e 'setpgrp(0, 0) or die "setpgrp: $!"; exec @ARGV or die "exec: $!"' \
         "${BASH:-bash}" "$SELF" --internal-timed \
         "$seconds" "$FM_LINT_INTERNAL_GRACE" \
         "${BASH:-bash}" "$SELF" --internal-root "$rss_file" "$FM_LINT_INTERNAL_MEMORY_KIB" \
