@@ -418,14 +418,12 @@ SH
 }
 
 # fm_lint_bounds_supported: the platform pair the bounded per-root envelope
-# needs - a watchdog mechanism and an enforceable address-space limit. macOS
-# rejects ulimit -v, so bounded-mode tests run there only when this is true.
+# needs - a watchdog mechanism and an enforceable resident-memory limit. macOS
+# lacks /proc, so bounded-mode tests run there only when this is true.
 fm_lint_bounds_supported() {
   [ -r "$ROOT/bin/fm-timeout-lib.sh" ] || return 1
-  ( ulimit -v 65536 ) 2>/dev/null || return 1
-  command -v perl >/dev/null 2>&1 \
-    || command -v timeout >/dev/null 2>&1 \
-    || command -v gtimeout >/dev/null 2>&1 || return 1
+  grep -q "^VmRSS:" /proc/self/status 2>/dev/null || return 1
+  command -v perl >/dev/null 2>&1 || return 1
   return 0
 }
 
@@ -434,11 +432,7 @@ fm_lint_bounds_supported() {
 # bounded-execution tests can mix a hang, a memory-limit death, and clean
 # roots in one run. A *blocker* root spawns a tracked child (pid written to
 # FM_TEST_CHILD_PID), records its own pid on FM_TEST_STUB_PID, and then blocks;
-# a *hoarder* root runs a perl allocator that grows to 512 MiB and fails only
-# when perl itself reports that the allocation was refused, forwarding perl's
-# own error and exiting with GHC's heap-exhaustion status 251, as ShellCheck
-# does when its runtime is refused memory; an allocation that succeeds falls
-# through like any other root.
+# a *hoarder* root grows two children to 160 MiB resident memory each.
 # Anything else records its path on FM_TEST_STUB_LOG and exits cleanly.
 fm_lint_stub_reactive_shellcheck() {
   local fakebin=$1
@@ -457,16 +451,10 @@ case "$target" in
     exec sleep "${FM_TEST_BLOCK_SECS:-300}"
     ;;
   *hoarder*)
-    alloc_rc=0
-    alloc_err=$(perl -e 'my $s = ""; for (1..512) { $s .= "x" x 1048576 }' 2>&1 >/dev/null) \
-      || alloc_rc=$?
-    if [ "$alloc_rc" -ne 0 ]; then
-      printf '%s\n' "$alloc_err" >&2
-      case "$alloc_err" in
-        *"Out of memory"*) exit 251 ;;
-      esac
-      exit "$alloc_rc"
-    fi
+    exec perl -e 'for (1..2) { my $pid = fork(); die "fork: $!" unless defined $pid; if (!$pid) { my $s = ""; for (1..160) { $s .= "x" x 1048576; select undef, undef, undef, 0.004 } sleep 1; exit 0 } } 1 while wait() > 0'
+    ;;
+  *virtual*)
+    exec python3 -c 'import mmap, time; allocation = mmap.mmap(-1, 1024 * 1024 * 1024); time.sleep(1)'
     ;;
   *oom-exit1*)
     printf 'shellcheck: malloc: resource exhausted (out of memory)\n' >&2
@@ -1910,7 +1898,7 @@ test_root_memory_limit_reports_a_named_death() {
     pass "SKIP (host cannot enforce the bounded envelope): memory-limit death check"
     return
   fi
-  local tmp fakebin stub_log telemetry roots_log out rc hoarder ok
+  local tmp fakebin stub_log telemetry roots_log out rc hoarder ok virtual
   local sentinel_pid
   tmp=$(fm_test_tmproot fm-lint-bound-memory)
   fakebin=$(fm_fakebin "$tmp")
@@ -1919,6 +1907,8 @@ test_root_memory_limit_reports_a_named_death() {
   telemetry="$tmp/lint.tsv"
   roots_log="$tmp/lint.roots.tsv"
   hoarder="$tmp/hoarder.sh"
+  virtual="$tmp/virtual.sh"
+  printf '#!/usr/bin/env bash\nexit 0\n' > "$virtual"
   ok="$tmp/ok.sh"
   printf '#!/usr/bin/env bash\nexit 0\n' > "$hoarder"
   printf '#!/usr/bin/env bash\nexit 0\n' > "$ok"
@@ -1935,29 +1925,31 @@ test_root_memory_limit_reports_a_named_death() {
   awk -F '\t' '$1 == "end" && $3 ~ /hoarder\.sh$/ && $10 == "ok" { found=1 } END { exit !found }' \
     "$tmp/control.roots.tsv" || fail "the uncapped allocator root did not complete ok"
 
-  # The hoarder stub allocates 512 MiB; under a 256 MiB address-space limit
-  # the allocator is refused and the run must name the root, not survive.
+  # The hoarder children allocate 320 MiB; under a 256 MiB resident-memory limit
+  # the process group is killed and the run must name the root.
   sleep 300 &
   sentinel_pid=$!
   rc=0
   out=$(PATH="$fakebin:$PATH" FM_LINT_JOBS=1 \
     FM_LINT_REQUIRE_BOUNDS=1 FM_LINT_ROOT_MEMORY_KIB=262144 \
     FM_TEST_STUB_LOG="$stub_log" \
-    "$LINT" --telemetry "$telemetry" "$ok" "$hoarder" 2>&1) || rc=$?
+    "$LINT" --telemetry "$telemetry" "$ok" "$hoarder" "$virtual" 2>&1) || rc=$?
   [ "$rc" -ne 0 ] || fail "a root killed by its memory limit unexpectedly passed"
   assert_contains "$out" "hoarder.sh" "the memory-limited root was not named"
   assert_contains "$out" "reason=memory" "the memory-limit death was not classified as memory"
-  assert_contains "$out" "FAILED $hoarder: exceeded the per-file memory limit of 262144 KiB" \
+  assert_contains "$out" "FAILED $hoarder: exceeded the per-file resident memory limit of 262144 KiB" \
     "the memory-limited root's failure did not name the memory limit it hit"
   kill -0 "$sentinel_pid" 2>/dev/null \
     || fail "the memory-limit kill took an unrelated sentinel process with it"
   kill -KILL "$sentinel_pid" 2>/dev/null || true
   wait "$sentinel_pid" 2>/dev/null || true
-  awk -F '\t' '$1 == "end" && $3 ~ /hoarder\.sh$/ && $10 == "memory" { found=1 } END { exit !found }' \
+  awk -F '\t' '$1 == "end" && $3 ~ /hoarder\.sh$/ && $9 == 98 && $10 == "memory" && $11 > 262144 { found=1 } END { exit !found }' \
     "$roots_log" || fail "the sidecar did not record the memory-limited root by name"
   awk -F '\t' '$1 == "end" && $3 ~ /ok\.sh$/ && $10 == "ok" { found=1 } END { exit !found }' \
     "$roots_log" || fail "the sidecar lost the clean root's record"
-  pass "a root refused by its enforced memory limit fails by name with a memory reason"
+  awk -F '\t' '$1 == "end" && $3 ~ /virtual\.sh$/ && $10 == "ok" { found=1 } END { exit !found }' \
+    "$roots_log" || fail "an untouched virtual allocation was counted as resident memory"
+  pass "resident growth fails by name while untouched virtual allocation passes"
 }
 
 test_memory_failure_fails_by_name_without_narrowing() {
@@ -2181,7 +2173,7 @@ test_require_bounds_refuses_when_enforcement_is_missing() {
   [ ! -s "$stub_log" ] \
     || fail "a watchdog-refused run still invoked ShellCheck"
 
-  if ( ulimit -v 65536 ) 2>/dev/null; then
+  if fm_lint_bounds_supported; then
     # The host accepts the memory limit, so a required-bounds run proceeds and
     # still lints the root.
     rc=0
@@ -2190,7 +2182,7 @@ test_require_bounds_refuses_when_enforcement_is_missing() {
     [ "$rc" -eq 0 ] || fail "an enforceable bounded run was refused"$'\n'"$out"
     [ -s "$stub_log" ] || fail "an enforceable bounded run never invoked ShellCheck"
   else
-    # The host rejects the address-space limit outright (macOS), so the run
+    # The host rejects the resident-memory limit outright (macOS), so the run
     # must refuse by name rather than lint uncapped.
     rc=0
     out=$(PATH="$fakebin:$PATH" FM_LINT_REQUIRE_BOUNDS=1 \
@@ -2267,8 +2259,7 @@ test_pinned_shellcheck_memory_limit() {
   printf '#!/usr/bin/env bash\nprintf ok\n' > "$fixture"
 
   # The pinned ShellCheck must start and lint under the configured memory
-  # limit - this is what proves the address-space cap leaves GHC enough head
-  # room instead of discovering the conflict mid-partition in CI.
+  # limit with the RSS guard active.
   rc=0
   out=$(FM_LINT_REQUIRE_BOUNDS=1 "$LINT" \
     --telemetry "$telemetry" "$fixture" 2>&1) || rc=$?
@@ -2284,15 +2275,10 @@ test_pinned_shellcheck_memory_limit() {
   awk -F '\t' '$1 == "end" && $3 ~ /small\.sh$/ && $10 == "ok" { found=1 } END { exit !found }' \
     "$roots_log" || fail "the pinned root did not complete ok under the memory limit"
 
-  # A limit below the pinned binary's own mapped size must bind the same
-  # pinned root: it is refused or killed and named, never silently uncapped.
-  # GHC shrinks its heap reservation to fit a larger cap, so a small file can
-  # still lint under a few hundred MiB; only a cap under the binary itself
-  # binds on every Linux architecture.
   rc=0
-  out=$(FM_LINT_REQUIRE_BOUNDS=1 FM_LINT_ROOT_MEMORY_KIB=8192 \
+  out=$(FM_LINT_REQUIRE_BOUNDS=1 FM_LINT_ROOT_MEMORY_KIB=1 \
     "$LINT" --telemetry "$tmp/tiny.tsv" "$fixture" 2>&1) || rc=$?
-  [ "$rc" -ne 0 ] || fail "pinned ShellCheck ignored an 8 MiB address-space limit"
+  [ "$rc" -ne 0 ] || fail "pinned ShellCheck ignored a 1 KiB resident-memory limit"
   assert_contains "$out" "small.sh" "the memory-bound pinned root was not named"
   awk -F '\t' '$1 == "end" && $3 ~ /small\.sh$/ && $10 != "ok" && $10 != "findings" { found=1 } END { exit !found }' \
     "$tmp/tiny.roots.tsv" || fail "the over-limit pinned root was not recorded as an abnormal end"$'\n'"$out"
