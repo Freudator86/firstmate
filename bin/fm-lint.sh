@@ -466,9 +466,10 @@ if [ "${1:-}" = "--internal-root" ]; then
         close $fh;
       }
       if ($rss > $limit) {
-        open my $marker, ">", "$rss_file.memory" or die "RSS marker: $!";
-        print {$marker} "max_rss_kib=$rss\n";
-        close $marker or die "RSS marker: $!";
+        if (open my $marker, ">", "$rss_file.memory") {
+          print {$marker} "max_rss_kib=$rss\n";
+          close $marker;
+        }
         kill "KILL", -$group;
         exit 97;
       }

@@ -1952,6 +1952,48 @@ test_root_memory_limit_reports_a_named_death() {
   pass "resident growth fails by name while untouched virtual allocation passes"
 }
 
+test_memory_marker_failure_still_kills_group() {
+  if ! fm_lint_bounds_supported || [ ! -c /dev/full ]; then
+    pass "SKIP (RSS guard or /dev/full unavailable): memory marker failure"
+    return
+  fi
+  local tmp mode rss pids rc pid state survivor
+  tmp=$(fm_test_tmproot fm-lint-marker-failure)
+  for mode in open close; do
+    rss="$tmp/$mode.rss"
+    pids="$tmp/$mode.pids"
+    if [ "$mode" = open ]; then
+      mkdir "$rss.memory"
+    else
+      ln -s /dev/full "$rss.memory"
+    fi
+    rc=0
+    ( FM_LINT_INTERNAL=1 fm_exec_timed 5 1 bash "$LINT" \
+        --internal-root "$rss" 32768 perl -e '
+          my $child = fork();
+          die "fork: $!" unless defined $child;
+          if (!$child) { sleep 30; exit 0; }
+          open my $pids, ">", $ARGV[0] or die "pids: $!";
+          print {$pids} "$$\n$child\n";
+          close $pids;
+          my $allocation = "x" x (64 * 1024 * 1024);
+          sleep 30;
+        ' "$pids" ) > "$tmp/$mode.out" 2>&1 || rc=$?
+    [ -s "$pids" ] || fail "$mode failure test never started its allocator"
+    survivor=0
+    while IFS= read -r pid; do
+      state=$(ps -o stat= -p "$pid" 2>/dev/null || true)
+      case "$state" in
+        ''|Z*) ;;
+        *) survivor=1; kill -KILL "$pid" 2>/dev/null || true ;;
+      esac
+    done < "$pids"
+    [ "$rc" -eq 137 ] || fail "marker $mode failure exited $rc instead of killing the group"
+    [ "$survivor" -eq 0 ] || fail "marker $mode failure left a process running"
+  done
+  pass "RSS guard kills its whole group despite marker open or close failures"
+}
+
 test_memory_failure_fails_by_name_without_narrowing() {
   local tmp fakebin fixture out rc log mode
   local -a modes=(0)
@@ -2459,6 +2501,7 @@ test_jobs_are_deterministic_and_complete
 test_worker_trees_stop_on_signal
 test_root_deadline_names_the_root_and_reaps_the_tree
 test_root_memory_limit_reports_a_named_death
+test_memory_marker_failure_still_kills_group
 test_memory_failure_fails_by_name_without_narrowing
 test_parallelism_is_bounded_by_available_memory
 test_memory_evidence_outranks_findings_and_signal_reasons
