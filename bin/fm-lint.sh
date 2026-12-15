@@ -180,8 +180,8 @@ fm_lint_signal_name() {  # <signal-number>
   esac
 }
 
-# Peak RSS of a finished root process: GNU time writes max_rss_kib=<KiB> while
-# BSD time -l writes "maximum resident set size" in bytes.
+# Prefer the RSS guard's group measurement on a memory kill, when GNU time
+# may not finish writing its per-process peak-RSS record.
 fm_lint_root_rss() {  # <rss-file>
   local file=$1 kib
   [ ! -s "$file.memory" ] || file="$file.memory"
