@@ -1969,7 +1969,7 @@ test_memory_marker_failure_still_kills_group() {
     fi
     rc=0
     ( FM_LINT_INTERNAL=1 fm_exec_timed 5 1 bash "$LINT" \
-        --internal-root "$rss" 32768 perl -e '
+        --internal-root "$rss" 32768 perl -e "$(cat <<'PERL'
           my $child = fork();
           die "fork: $!" unless defined $child;
           if (!$child) { sleep 30; exit 0; }
@@ -1978,7 +1978,8 @@ test_memory_marker_failure_still_kills_group() {
           close $pids;
           my $allocation = "x" x (64 * 1024 * 1024);
           sleep 30;
-        ' "$pids" ) > "$tmp/$mode.out" 2>&1 || rc=$?
+PERL
+        )" "$pids" ) > "$tmp/$mode.out" 2>&1 || rc=$?
     [ -s "$pids" ] || fail "$mode failure test never started its allocator"
     survivor=0
     while IFS= read -r pid; do
