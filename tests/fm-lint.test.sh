@@ -1068,7 +1068,15 @@ SH
 # single invocation still follows in-set sources and is not the no-x posture.
 fm_lint_nox_one_root() {
   local index=$1 path=$2 outdir=$3 rc=0
-  shellcheck --norc --format gcc -- "$path" > "$outdir/$index.gcc" 2> "$outdir/$index.stderr" || rc=$?
+  if fm_lint_bounds_supported; then
+    # Use the production guards before bypassing a host wrapper's smaller cap.
+    ( FM_LINT_INTERNAL=1 fm_exec_timed 600 5 bash "$ROOT/bin/fm-lint.sh" \
+        --internal-root "$outdir/$index.rss" 16777216 \
+        env FM_SHELLCHECK_NOCAP=1 shellcheck --norc --format gcc -- "$path" ) \
+      > "$outdir/$index.gcc" 2> "$outdir/$index.stderr" || rc=$?
+  else
+    shellcheck --norc --format gcc -- "$path" > "$outdir/$index.gcc" 2> "$outdir/$index.stderr" || rc=$?
+  fi
   printf '%s\t%s\n' "$rc" "$path" > "$outdir/$index.status"
 }
 
@@ -1260,7 +1268,7 @@ test_local_exclusion_list_covers_every_no_external_sources_code() {
     pass "SKIP (ShellCheck $REQUIRED not resolved): local exclusion completeness"
     return
   fi
-  local tmp files_file out unexpected code path status_path rc i batch
+  local tmp files_file out unexpected code path status_path rc i
   local -a files
   tmp=$(fm_test_tmproot fm-lint-nox-complete)
   files_file="$tmp/files"
@@ -1274,17 +1282,11 @@ test_local_exclusion_list_covers_every_no_external_sources_code() {
   [ "${#files[@]}" -gt 0 ] || fail "CI --list-files returned no readable lint roots"
   mkdir -p "$tmp/gcc"
   i=0
-  batch=0
+  # Serial execution keeps the sweep within one root's resident-memory budget.
   for path in "${files[@]}"; do
     i=$((i + 1))
-    fm_lint_nox_one_root "$i" "$path" "$tmp/gcc" &
-    batch=$((batch + 1))
-    if [ "$batch" -eq 4 ]; then
-      wait
-      batch=0
-    fi
+    fm_lint_nox_one_root "$i" "$path" "$tmp/gcc"
   done
-  wait
   i=0
   for path in "${files[@]}"; do
     i=$((i + 1))
@@ -1315,7 +1317,8 @@ test_local_exclusion_list_covers_every_no_external_sources_code() {
 
 # Exercise the completeness verdict with completed, failed, and killed analyses.
 test_local_exclusion_sweep_rejects_incomplete_analysis() {
-  local tmp fakebin out rc mode
+  local tmp fakebin out rc mode bounded=0
+  fm_lint_bounds_supported && bounded=1
   tmp=$(fm_test_tmproot fm-lint-nox-status)
   fakebin=$(fm_fakebin "$tmp")
   cat > "$tmp/list-roots" <<'SH'
@@ -1324,6 +1327,10 @@ printf '%s\n' clean.sh findings.sh affected.sh fourth.sh tail.sh
 SH
   cat > "$fakebin/shellcheck" <<'SH'
 #!/usr/bin/env bash
+# Model the host cap: this analysis needs the bounded runner's opt-out.
+if [ "$FM_TEST_NOX_BOUNDED" = 1 ] && [ "${FM_SHELLCHECK_NOCAP:-}" != 1 ]; then
+  kill -KILL "$$"
+fi
 case "${!#}" in
   findings.sh) printf 'findings.sh:1:1: warning: unused [SC2034]\n'; exit 1 ;;
   affected.sh)
@@ -1339,10 +1346,10 @@ SH
   for mode in killed error unexpected complete; do
     rc=0
     out=$(
-      export PATH="$fakebin:$PATH" FM_TEST_NOX_MODE="$mode"
-      LINT="$tmp/list-roots"
       pinned_ready() { return 0; }
-      test_local_exclusion_list_covers_every_no_external_sources_code 2>&1
+      PATH="$fakebin:$PATH" FM_TEST_NOX_MODE="$mode" FM_TEST_NOX_BOUNDED="$bounded" \
+        FM_SHELLCHECK_NOCAP='' LINT="$tmp/list-roots" \
+        test_local_exclusion_list_covers_every_no_external_sources_code 2>&1
     ) || rc=$?
     case "$mode" in
       complete)
