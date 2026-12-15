@@ -1067,8 +1067,9 @@ SH
 # One ShellCheck process per root. Passing the whole canonical set in a
 # single invocation still follows in-set sources and is not the no-x posture.
 fm_lint_nox_one_root() {
-  local index=$1 path=$2 outdir=$3
-  shellcheck --norc --format gcc -- "$path" > "$outdir/$index" || true
+  local index=$1 path=$2 outdir=$3 rc=0
+  shellcheck --norc --format gcc -- "$path" > "$outdir/$index.gcc" 2> "$outdir/$index.stderr" || rc=$?
+  printf '%s\t%s\n' "$rc" "$path" > "$outdir/$index.status"
 }
 
 test_changed_flag_keeps_source_following_in_ci() {
@@ -1259,7 +1260,7 @@ test_local_exclusion_list_covers_every_no_external_sources_code() {
     pass "SKIP (ShellCheck $REQUIRED not resolved): local exclusion completeness"
     return
   fi
-  local tmp files_file out unexpected code path found i batch
+  local tmp files_file out unexpected code path status_path rc i batch
   local -a files
   tmp=$(fm_test_tmproot fm-lint-nox-complete)
   files_file="$tmp/files"
@@ -1284,10 +1285,21 @@ test_local_exclusion_list_covers_every_no_external_sources_code() {
     fi
   done
   wait
-  found=$(find "$tmp/gcc" -type f | wc -l | tr -d '[:space:]')
-  [ "$found" = "${#files[@]}" ] \
-    || fail "completeness sweep linted $found roots, expected ${#files[@]}"
-  out=$(cat "$tmp/gcc"/* 2>/dev/null || true)
+  i=0
+  for path in "${files[@]}"; do
+    i=$((i + 1))
+    [ -s "$tmp/gcc/$i.status" ] \
+      || fail "completeness sweep missing analysis status: $path"
+    IFS=$'\t' read -r rc status_path < "$tmp/gcc/$i.status" \
+      || fail "completeness sweep unreadable analysis status: $path"
+    [ "$status_path" = "$path" ] \
+      || fail "completeness sweep mismatched analysis status: $path"
+    case "$rc" in
+      0|1) ;;
+      *) fail "completeness sweep analysis failed: $path (exit $rc)"$'\n'"$(cat "$tmp/gcc/$i.stderr")" ;;
+    esac
+  done
+  out=$(cat "$tmp/gcc"/*.gcc) || fail "completeness sweep could not read diagnostics"
   unexpected=
   while IFS= read -r code; do
     [ -n "$code" ] || continue
@@ -1299,6 +1311,56 @@ test_local_exclusion_list_covers_every_no_external_sources_code() {
   [ -z "$unexpected" ] \
     || fail "no-external-sources pass emitted codes outside the local exclusion list: $unexpected"
   pass "local exclusion list covers every no-external-sources ShellCheck code"
+}
+
+# Exercise the completeness verdict with completed, failed, and killed analyses.
+test_local_exclusion_sweep_rejects_incomplete_analysis() {
+  local tmp fakebin out rc mode
+  tmp=$(fm_test_tmproot fm-lint-nox-status)
+  fakebin=$(fm_fakebin "$tmp")
+  cat > "$tmp/list-roots" <<'SH'
+#!/usr/bin/env bash
+printf '%s\n' clean.sh findings.sh affected.sh fourth.sh tail.sh
+SH
+  cat > "$fakebin/shellcheck" <<'SH'
+#!/usr/bin/env bash
+case "${!#}" in
+  findings.sh) printf 'findings.sh:1:1: warning: unused [SC2034]\n'; exit 1 ;;
+  affected.sh)
+    case "$FM_TEST_NOX_MODE" in
+      killed) kill -KILL "$$" ;;
+      error) printf 'analysis could not finish\n' >&2; exit 2 ;;
+      unexpected) printf 'affected.sh:1:1: warning: quoting [SC2016]\n'; exit 1 ;;
+    esac ;;
+esac
+exit 0
+SH
+  chmod +x "$tmp/list-roots" "$fakebin/shellcheck"
+  for mode in killed error unexpected complete; do
+    rc=0
+    out=$(
+      export PATH="$fakebin:$PATH" FM_TEST_NOX_MODE="$mode"
+      LINT="$tmp/list-roots"
+      pinned_ready() { return 0; }
+      test_local_exclusion_list_covers_every_no_external_sources_code 2>&1
+    ) || rc=$?
+    case "$mode" in
+      complete)
+        [ "$rc" -eq 0 ] || fail "completed analyses rejected"$'\n'"$out"
+        assert_contains "$out" "local exclusion list covers every" "missing completion verdict"
+        ;;
+      *)
+        [ "$rc" -ne 0 ] || fail "$mode analysis falsely reported complete"$'\n'"$out"
+        assert_not_contains "$out" "local exclusion list covers every" "false completion verdict"
+        case "$mode" in
+          killed) assert_contains "$out" "affected.sh (exit 137)" "killed root/status missing" ;;
+          error) assert_contains "$out" "affected.sh (exit 2)" "failed root/status missing" ;;
+          unexpected) assert_contains "$out" "SC2016" "unexpected diagnostic missing" ;;
+        esac
+        ;;
+    esac
+  done
+  pass "local exclusion sweep requires every analysis to complete"
 }
 
 test_pins_an_explicit_version() {
@@ -2537,4 +2599,5 @@ test_changed_flag_upgrades_when_a_sourced_helper_is_deleted
 test_changed_flag_upgrades_when_a_sourced_helper_is_renamed
 test_changed_flag_upgrades_when_a_lint_definition_is_renamed
 test_empty_changed_partition_is_a_successful_noop
+test_local_exclusion_sweep_rejects_incomplete_analysis
 test_local_exclusion_list_covers_every_no_external_sources_code
