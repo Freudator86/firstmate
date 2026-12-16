@@ -3,7 +3,7 @@
 set -u
 # shellcheck source=tests/lib.sh
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
-# shellcheck source=bin/fm-dod-lib.sh
+# shellcheck source=/dev/null # Analyzed separately as a canonical lint root.
 . "$ROOT/bin/fm-dod-lib.sh"
 
 TMP_ROOT=$(fm_test_tmproot fm-merge-local)
@@ -172,7 +172,7 @@ test_done_recording_preserves_caller_locks() {
     (
       # shellcheck disable=SC2030 # The fixture environment stays inside this isolated subshell.
       local FM_HOME="$HOME_DIR" FM_STATE_OVERRIDE="$HOME_DIR/state"
-      # shellcheck source=bin/fm-wake-lib.sh
+      # shellcheck source=bin/fm-wake-lib.sh # Followed once for context: it reads FM_HOME as this test sets it.
       . "$ROOT/bin/fm-wake-lib.sh"
       # shellcheck disable=SC2030 # The fixture control lock is subshell-local by design.
       local lock control='' owner
@@ -206,12 +206,12 @@ test_control_locked_done_recording_takes_metadata_lock() {
   (
     local holder i control lock
     make_case control-locked
-    # shellcheck source=bin/fm-wake-lib.sh
+    # shellcheck source=/dev/null # Analyzed separately as a canonical lint root.
     . "$ROOT/bin/fm-wake-lib.sh"
     local FM_HOME="$HOME_DIR" FM_STATE_OVERRIDE="$HOME_DIR/state"
     (
       local FM_HOME="$HOME_DIR" FM_STATE_OVERRIDE="$HOME_DIR/state"
-      # shellcheck source=bin/fm-wake-lib.sh
+      # shellcheck source=/dev/null # Analyzed separately as a canonical lint root.
       . "$ROOT/bin/fm-wake-lib.sh"
       lock=$(fm_meta_lock_path "$META") || exit 1
       fm_lock_try_acquire "$lock" || exit 1

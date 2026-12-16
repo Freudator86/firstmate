@@ -590,6 +590,7 @@ test_optional_event_time() {
   dir=$(make_case event-time)
   # The real parent publisher deduplicates a retry against both timed and
   # legacy records without rewriting the first event's time.
+  # shellcheck source=bin/fm-parent-channel-lib.sh # Followed once for context: it reads FM_CAPTAIN_RE as this test sets it.
   . "$ROOT/bin/fm-parent-channel-lib.sh"
   line="done [corr=$CORR]: path: C:\\notes"
   printf '%s\n' "$(status_stamp_line "$line")" > "$dir/state/retry.status"

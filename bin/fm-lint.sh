@@ -16,6 +16,18 @@
 # paths attempt --external-sources with the selected dataflow mode.
 # Tests stop source analysis at imported production modules because CI analyzes
 # every production shell separately as a canonical, source-aware root.
+# The source-boundary check enforces that, without running ShellCheck: a test
+# root may not follow a source into a bin/*.sh or bin/backends/*.sh root. It
+# reads sources the way ShellCheck 0.11 --external-sources does, including
+# directive-less ones such as `. "$ROOT/bin/x.sh"`, which ShellCheck follows
+# silently by dropping the leading variable. ShellCheck re-inlines a file at
+# every source site, and its dataflow memory grows with statements times
+# distinct variables, so such edges drove single test roots past 10 GB. Mark
+# the edge `# shellcheck source=/dev/null`; a test that needs a library for
+# context (stubs it overrides, settings it reads) may follow it once, through
+# an explicit directive noted "Followed once for context". A root that ends in
+# a memory failure or a kill signal also gets a note naming the bytes and the
+# repeated sources it analyzed, so the cause is not mistaken for file size.
 # The default (no explicit-path) path also runs bin/fm-lint-workflows.sh so a
 # malformed GitHub workflow, including a self-broken ci.yml, fails locally
 # before merge instead of only failing to run as CI.
@@ -42,11 +54,13 @@
 #     `gh`). That local pass drops --external-sources and excludes SC1091,
 #     SC2034, SC2153, and SC2329. A branch with zero matching changed files
 #     skips ShellCheck and prints a "no changed lint targets" note, then
-#     still runs the backend-purity check and validates workflows.
+#     still runs the backend-purity and source-boundary checks and validates
+#     workflows.
 # Explicit paths always bypass this file-set selection and lint exactly the
 # given paths, matching the same config, without the workflow YAML check.
 # Explicit core bin/ and bin/backends/ scripts still receive the
-# backend-purity check. The backend-purity check rejects direct Beads CLI
+# backend-purity check, and explicit tests/ scripts the source-boundary
+# check. The backend-purity check rejects direct Beads CLI
 # invocations in the core bin/ and bin/backends/ scripts so every configured
 # backlog backend follows the same tasks-axi lifecycle path.
 #
@@ -60,9 +74,9 @@
 # canonical set are complete, disjoint, and byte-weight balanced; --list-files
 # exposes their actual roots. --changed --partition splits only the changed
 # roots the same way, and an empty partition is a successful no-op for
-# ShellCheck while still running workflow lint and backend-purity checks.
-# Partition mode does not accept --fast or explicit paths. Each partition also
-# runs workflow lint and backend-purity checks, keeping either invocation
+# ShellCheck while still running workflow lint, backend-purity, and
+# source-boundary checks. Partition mode does not accept --fast or explicit
+# paths. Each partition also runs those checks, keeping either invocation
 # independently useful.
 #
 # With FM_LINT_REQUIRE_BOUNDS=1, which CI sets, every per-root ShellCheck
@@ -252,6 +266,182 @@ fm_lint_classify_root() {  # <rc> <root-stderr-file>
   esac
 }
 
+# Read the source edges ShellCheck 0.11 --external-sources follows, from the
+# repository root as ShellCheck runs here: a `# shellcheck source=` directive
+# names the target; without one, ShellCheck keeps the literal text after the
+# last expansion, so `. "$ROOT/bin/x.sh"` follows bin/x.sh. Only targets that
+# exist count, and quoted strings and heredoc bodies are not commands.
+#   boundary <path>...  one line per test edge into a production lint root
+#   weight <root>       bytes<TAB>inlined-sites<TAB>largest repeats, inlining
+#                       at every site and guarding only recursion, as ShellCheck does
+fm_lint_source_scan() {  # <boundary|weight> <path>...
+  "${PERL_BIN:-${FM_LINT_PERL_BIN:-perl}}" - "$@" <<'PERL'
+use strict;
+use warnings;
+my $mode = shift @ARGV;
+my $context_note = 'Followed once for context';
+my %cache;
+
+sub mask_line {
+  my ($line, $state) = @_;
+  my $out = '';
+  pos($line) = 0;
+  while (pos($line) < length($line)) {
+    if ($state eq "'") {
+      if ($line =~ /\G([^']+)/gc) { $out .= 'X' x length($1) }
+      elsif ($line =~ /\G'/gc) { $state = ''; $out .= "'" }
+    } elsif ($state eq '"') {
+      if ($line =~ /\G([^"\\]+)/gc) { $out .= 'X' x length($1) }
+      elsif ($line =~ /\G(\\.?)/gc) { $out .= 'X' x length($1) }
+      elsif ($line =~ /\G"/gc) { $state = ''; $out .= '"' }
+    } else {
+      if ($line =~ /\G([^'"\\#]+)/gc) { $out .= $1 }
+      elsif ($line =~ /\G\\./gc) { $out .= 'XX' }
+      elsif ($line =~ /\G\\/gc) { $out .= '\\' }
+      elsif ($line =~ /\G(['"])/gc) { $state = $1; $out .= $1 }
+      elsif ($line =~ /\G#/gc) {
+        my $at = pos($line) - 1;
+        last if $at == 0 || substr($line, $at - 1, 1) =~ /[ \t;&|(]/;
+        $out .= '#';
+      }
+    }
+  }
+  return ($out, $state);
+}
+
+sub literal_tail {
+  my ($arg) = @_;
+  if (length($arg) >= 2 && $arg =~ /^'(.*)'$/s) { return ($1, 'literal') }
+  $arg = $1 if length($arg) >= 2 && $arg =~ /^"(.*)"$/s;
+  my $last = -1;
+  while ($arg =~ /\$\{[^}]*\}|\$\([^)]*\)|\$[A-Za-z_][A-Za-z0-9_]*|\$[0-9@*#?\$!-]|`[^`]*`/g) {
+    $last = pos($arg);
+  }
+  return ($arg, 'literal') if $last < 0;
+  (my $tail = substr($arg, $last)) =~ s{^/+}{};
+  return ($tail, 'directive-less');
+}
+
+# [line, kind, target, has-context-note] for every followed edge of a file.
+sub edges {
+  my ($path) = @_;
+  return $cache{$path} if $cache{$path};
+  my @edges;
+  my ($pending, $noted, $state, @heredocs) = (undef, 0, '');
+  open(my $fh, '<', $path) or return $cache{$path} = [];
+  while (my $line = <$fh>) {
+    chomp $line;
+    if (@heredocs) {
+      (my $bare = $line) =~ s/^\t+//;
+      shift @heredocs if $bare eq $heredocs[0];
+      next;
+    }
+    if ($state eq '') {
+      if ($line =~ /^\s*#\s*shellcheck\s+(.*)$/) {
+        my $directive = $1;
+        if ($directive =~ /\bsource=(\S+)/) {
+          $pending = $1;
+          $noted = index($directive, $context_note) >= 0 ? 1 : 0;
+        }
+        next;
+      }
+      next if $line =~ /^\s*#/;
+      if ($line !~ /\S/) { $pending = undef; next }
+    }
+    my $start = $state;
+    my $masked;
+    ($masked, $state) = mask_line($line, $state);
+    if ($start eq '') {
+      while ($masked =~ /(?:^|[;&|({]|\bthen\b|\bdo\b|\belse\b|!)\s*(?:[A-Za-z_][A-Za-z0-9_]*=(?:"X*"|'X*'|[^\s;&|]*)\s+)*(?:\.|source)\s+/g) {
+        my $from = pos($masked);
+        my $to = $from;
+        $to++ while $to < length($masked) && substr($masked, $to, 1) !~ /[\s;&|)]/;
+        my ($target, $kind) = defined $pending
+          ? ($pending, 'directive')
+          : literal_tail(substr($line, $from, $to - $from));
+        push @edges, [$., $kind, $target, defined $pending ? $noted : 0]
+          if $target ne '' && $target ne '/dev/null' && -f $target;
+      }
+    }
+    while ($masked =~ /(?<!<)<<(?!<)/g) {
+      my $rest = substr($line, pos($masked));
+      push @heredocs, $2 if $rest =~ /^-?\s*(['"]?)([A-Za-z_][A-Za-z0-9_]*)\1/;
+    }
+    $pending = undef;
+  }
+  close $fh;
+  return $cache{$path} = \@edges;
+}
+
+if ($mode eq 'boundary') {
+  for my $path (@ARGV) {
+    my %followed;
+    for my $edge (@{ edges($path) }) {
+      my ($line, $kind, $target, $noted) = @$edge;
+      next unless $target =~ m{^bin/(?:backends/)?[^/]+\.sh$};
+      if ($kind ne 'directive') {
+        print "$path:$line: ShellCheck silently follows this $kind source into production lint root $target\n";
+      } elsif (!$noted) {
+        print "$path:$line: source=$target inlines production lint root $target into a test\n";
+      } elsif (exists $followed{$target}) {
+        print "$path:$line: $target is already followed for context at line $followed{$target}; ShellCheck re-inlines it at every site\n";
+      } else {
+        $followed{$target} = $line;
+      }
+    }
+  }
+} elsif ($mode eq 'weight') {
+  my $root = $ARGV[0];
+  my ($bytes, $sites) = (0, 0);
+  my $walk;
+  $walk = sub {
+    my ($path, $stack) = @_;
+    my $size = -s $path;
+    for my $edge (@{ edges($path) }) {
+      my $target = $edge->[2];
+      next if $stack->{$target};
+      $sites++;
+      $size += $walk->($target, { %$stack, $target => 1 });
+    }
+    return $size;
+  };
+  my (%count, %each);
+  for my $edge (@{ edges($root) }) {
+    my $target = $edge->[2];
+    next if $target eq $root;
+    $count{$target}++;
+    $each{$target} //= $walk->($target, { $root => 1, $target => 1 });
+  }
+  $sites = 0;
+  $bytes = $walk->($root, { $root => 1 });
+  my @largest = sort { $count{$b} * $each{$b} <=> $count{$a} * $each{$a} || $a cmp $b } keys %count;
+  splice(@largest, 3) if @largest > 3;
+  print join("\t", $bytes, $sites,
+    join(', ', map { sprintf('%s x%d at %d KiB each', $_, $count{$_}, $each{$_} / 1024) } @largest) || 'none'), "\n";
+}
+PERL
+}
+
+# Name the cause when a source-following root runs out of memory or is killed:
+# a memory cap ends a root that way, which a reader can otherwise mistake for a
+# file too big to lint.
+fm_lint_source_weight_note() {  # <path> <reason>
+  local path=$1 reason=$2 weight bytes own sites largest tab
+  weight=$(fm_lint_source_scan weight "$path" 2>/dev/null) || return 0
+  own=$(wc -c < "$path" 2>/dev/null | tr -d '[:space:]')
+  tab=$(printf '\t')
+  IFS="$tab" read -r bytes sites largest <<EOF
+$weight
+EOF
+  case "$bytes$own" in ''|*[!0-9]*) return 0 ;; esac
+  case "$reason" in
+    memory) printf 'fm-lint: ShellCheck ran out of memory on %s.' "$path" ;;
+    *) printf 'fm-lint: %s was killed (%s) before ShellCheck finished, which is how a memory cap such as a cgroup MemoryMax limit or the OOM killer ends it.' "$path" "$reason" ;;
+  esac
+  printf ' That does not mean the file is too big to lint: ShellCheck dataflow memory grows with statements times distinct variables, and with --external-sources it analyzes %s KiB here: the file itself (%s KiB) plus a copy of each sourced file at every one of its %s source sites (this root follows %s). Cut edges into separately linted roots with "# shellcheck source=/dev/null" (see the source-boundary check) instead of excluding the file.\n' \
+    "$((bytes / 1024))" "$((own / 1024))" "$sites" "$largest"
+}
+
 # Run one ShellCheck invocation under the given deadline and the per-root
 # address-space limit, returning its exit status in FM_LINT_LAST_RC.
 fm_lint_exec_root() {  # <path> <stdout-file> <stderr-file> <rss-file> <seconds> <args...>
@@ -354,6 +544,12 @@ fm_lint_run_root() {  # <index> <path> <output-dir> <shard-index>
     rss_kib=$(fm_lint_root_rss "$rss_file")
     cat "$root_out" "$root_err" >> "$output_dir/shard.$shard_index.out"
   fi
+  case "$initial_reason" in
+    memory|signal:*)
+      [ "${FM_LINT_INTERNAL_FOLLOW_SOURCES:-1}" -ne 1 ] \
+        || fm_lint_source_weight_note "$path" "$initial_reason" >> "$output_dir/shard.$shard_index.out"
+      ;;
+  esac
   end_ms=$(fm_lint_now_ms)
   duration_ms=$((end_ms - start_ms))
   if [ -n "${FM_LINT_INTERNAL_ROOTS_LOG:-}" ]; then
@@ -735,6 +931,42 @@ fm_lint_run_backend_purity() {
   ' "${purity_roots[@]}")
   [ -z "$findings" ] || {
     printf '%s\n' "$findings" >&2
+    return 1
+  }
+}
+
+# Tests stop source analysis at production lint roots; the header owns the
+# rule and the scan above owns ShellCheck's source resolution.
+fm_lint_run_source_boundary() {
+  local findings path canonical
+  local -a boundary_roots
+  boundary_roots=()
+  if [ "$EXPLICIT_PATHS" -eq 0 ]; then
+    for path in tests/*.sh; do
+      [ -f "$path" ] && boundary_roots+=("$path")
+    done
+  else
+    for path in "${ROOTS[@]}"; do
+      [ -f "$path" ] || continue
+      # shellcheck disable=SC2016 # Perl, not the shell, expands $ARGV.
+      canonical=$("$PERL_BIN" -MCwd=realpath -e '
+        my $resolved = realpath($ARGV[0]);
+        exit 1 unless defined $resolved;
+        print $resolved;
+      ' "$path" 2>/dev/null) || continue
+      case "$canonical" in
+        "$ROOT"/tests/*.sh) boundary_roots+=("${canonical#"$ROOT"/}") ;;
+      esac
+    done
+  fi
+  [ "${#boundary_roots[@]}" -gt 0 ] || return 0
+  findings=$(fm_lint_source_scan boundary "${boundary_roots[@]}") || {
+    printf 'fm-lint.sh: the source-boundary scan failed.\n' >&2
+    return 2
+  }
+  [ -z "$findings" ] || {
+    printf '%s\n' "$findings" >&2
+    printf '%s\n' 'fm-lint: tests stop source analysis at production lint roots, which CI lints separately. ShellCheck re-inlines a sourced file at every source site and its dataflow memory grows with statements times distinct variables, so these edges multiply a small test into a program that can exhaust memory. Mark each edge "# shellcheck source=/dev/null # Analyzed separately as a canonical lint root."; a test that needs the library for context may follow it once with "# shellcheck source=<path> # Followed once for context: <why>.". Do not exclude the file from lint.' >&2
     return 1
   }
 }
@@ -1489,6 +1721,11 @@ purity_rc=0
 fm_lint_run_backend_purity || purity_rc=$?
 if [ "$overall_rc" -eq 0 ] && [ "$purity_rc" -ne 0 ]; then
   overall_rc=$purity_rc
+fi
+boundary_rc=0
+fm_lint_run_source_boundary || boundary_rc=$?
+if [ "$overall_rc" -eq 0 ] && [ "$boundary_rc" -ne 0 ]; then
+  overall_rc=$boundary_rc
 fi
 
 if [ "$overall_rc" -eq 0 ]; then

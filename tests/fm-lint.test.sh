@@ -15,7 +15,7 @@ set -u
 
 # shellcheck source=tests/lib.sh
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
-# shellcheck source=bin/fm-timeout-lib.sh
+# shellcheck source=/dev/null # Analyzed separately as a canonical lint root.
 . "$ROOT/bin/fm-timeout-lib.sh"
 
 LINT="$ROOT/bin/fm-lint.sh"
@@ -1639,6 +1639,122 @@ test_rejects_direct_beads_cli_in_explicit_core_path() {
   pass "fm-lint.sh enforces backend purity for explicit core paths"
 }
 
+test_source_boundary_rejects_test_edges_into_production() {
+  local tmp fakebin log lint_copy out rc spelling
+  tmp=$(fm_test_tmproot fm-lint-source-boundary)
+  fakebin=$(fm_fakebin "$tmp")
+  log="$tmp/shellcheck.log"
+  mkdir -p "$tmp/repo/bin/backends" "$tmp/repo/tests"
+  lint_copy="$tmp/repo/bin/fm-lint.sh"
+  cp "$LINT" "$lint_copy"
+  printf '#!/usr/bin/env bash\nexit 0\n' > "$tmp/repo/bin/fm-lint-workflows.sh"
+  printf '#!/usr/bin/env bash\nprod_setting=1\n' > "$tmp/repo/bin/prod-lib.sh"
+  printf '#!/usr/bin/env bash\nadapter_setting=1\n' > "$tmp/repo/bin/backends/adapter.sh"
+  printf '#!/usr/bin/env bash\nhelper_setting=1\n' > "$tmp/repo/tests/helper.sh"
+  chmod +x "$lint_copy" "$tmp/repo/bin/fm-lint-workflows.sh"
+  fm_lint_stub_shellcheck "$fakebin" "$log"
+  # Lines 3, 5, and 22 must be reported; every other source is allowed or is
+  # not a command ShellCheck follows.
+  cat > "$tmp/repo/tests/edges.test.sh" <<'SH'
+#!/usr/bin/env bash
+ROOT=$(pwd)
+FM_X=1 . "$ROOT/bin/prod-lib.sh"
+# shellcheck source=bin/backends/adapter.sh
+. "$ROOT/bin/backends/adapter.sh"
+# shellcheck source=/dev/null # Analyzed separately as a canonical lint root.
+. "$ROOT/bin/prod-lib.sh"
+# shellcheck source=tests/helper.sh
+. "$ROOT/tests/helper.sh"
+. "$ROOT/bin/missing-lib.sh"
+bash -c '. "$1/bin/prod-lib.sh"' _ "$ROOT"
+echo "
+. \"$ROOT/bin/prod-lib.sh\"
+"
+cat <<'EOF'
+. "$ROOT/bin/prod-lib.sh"
+EOF
+# shellcheck source=bin/prod-lib.sh # Followed once for context: it reads a setting.
+. "$ROOT/bin/prod-lib.sh"
+echo "$prod_setting $helper_setting $adapter_setting"
+# shellcheck source=bin/prod-lib.sh # Followed once for context: again.
+. "$ROOT/bin/prod-lib.sh"
+SH
+
+  for spelling in '' tests/edges.test.sh tests/../tests/edges.test.sh; do
+    rc=0
+    if [ -z "$spelling" ]; then
+      out=$(cd "$tmp/repo" && CI=true PATH="$fakebin:$PATH" "$lint_copy" 2>&1) || rc=$?
+    else
+      out=$(cd "$tmp/repo" && PATH="$fakebin:$PATH" "$lint_copy" "$spelling" 2>&1) || rc=$?
+    fi
+    [ "$rc" -eq 1 ] || fail "lint did not fail on test edges into production roots (${spelling:-full}, rc=$rc)"$'\n'"$out"
+    assert_contains "$out" "tests/edges.test.sh:3: ShellCheck silently follows this directive-less source into production lint root bin/prod-lib.sh" \
+      "the directive-less variable-path source was not surfaced (${spelling:-full})"
+    assert_contains "$out" "tests/edges.test.sh:5: source=bin/backends/adapter.sh inlines production lint root bin/backends/adapter.sh into a test" \
+      "the directive inlining a production root was not reported (${spelling:-full})"
+    assert_contains "$out" "tests/edges.test.sh:22: bin/prod-lib.sh is already followed for context at line 19" \
+      "a second context follow of one library was not reported (${spelling:-full})"
+    assert_contains "$out" "Do not exclude the file from lint." \
+      "the boundary failure did not name the fix (${spelling:-full})"
+    [ "$(printf '%s\n' "$out" | grep -c '^tests/edges\.test\.sh:')" -eq 3 ] \
+      || fail "the boundary check reported an allowed or non-command source (${spelling:-full})"$'\n'"$out"
+  done
+
+  sed -i.bak '20,22d;1,5d' "$tmp/repo/tests/edges.test.sh"
+  rc=0
+  out=$(cd "$tmp/repo" && CI=true PATH="$fakebin:$PATH" "$lint_copy" 2>&1) || rc=$?
+  [ "$rc" -eq 0 ] || fail "lint rejected cut edges and one context follow"$'\n'"$out"
+  pass "fm-lint.sh keeps test source analysis out of production lint roots"
+}
+
+test_killed_root_names_its_source_weight() {
+  local tmp fakebin fixture log out rc bounded
+  local -a modes
+  tmp=$(fm_test_tmproot fm-lint-killed-root)
+  fakebin=$(fm_fakebin "$tmp")
+  fixture="$tmp/killed-by-cap.sh"
+  log="$tmp/invocations.log"
+  cat > "$fixture" <<'SH'
+#!/usr/bin/env bash
+# shellcheck source=bin/fm-timeout-lib.sh
+. "$1"
+# shellcheck source=bin/fm-timeout-lib.sh
+. "$1"
+SH
+  # A cgroup memory cap stops the scope with SIGTERM and leaves no output.
+  cat > "$fakebin/shellcheck" <<'SH'
+#!/usr/bin/env bash
+if [ "${1:-}" = --version ]; then
+  printf 'ShellCheck - shell script analysis tool\nversion: 0.11.0\n'
+  exit 0
+fi
+printf '%s\n' "$*" >> "$FM_TEST_INVOCATION_LOG"
+kill -TERM "$$"
+SH
+  chmod +x "$fakebin/shellcheck"
+  modes=(0)
+  if fm_lint_bounds_supported; then
+    modes+=(1)
+  fi
+
+  for bounded in "${modes[@]}"; do
+    : > "$log"
+    rc=0
+    out=$(PATH="$fakebin:$PATH" FM_LINT_JOBS=1 FM_LINT_REQUIRE_BOUNDS="$bounded" \
+      FM_TEST_INVOCATION_LOG="$log" "$LINT" "$fixture" 2>&1) || rc=$?
+    [ "$rc" -ne 0 ] || fail "a killed root passed (bounded=$bounded)"$'\n'"$out"
+    assert_contains "$out" "killed-by-cap.sh was killed (signal:TERM) before ShellCheck finished" \
+      "the kill was not reported as a kill (bounded=$bounded)"
+    assert_contains "$out" "does not mean the file is too big to lint" \
+      "the kill note did not rule out file size (bounded=$bounded)"
+    assert_contains "$out" "this root follows bin/fm-timeout-lib.sh x2 at" \
+      "the kill note did not name the repeated source (bounded=$bounded)"
+    [ "$(wc -l < "$log" | tr -d '[:space:]')" -eq 1 ] \
+      || fail "a killed root was retried with narrower analysis (bounded=$bounded)"$'\n'"$(cat "$log")"
+  done
+  pass "fm-lint.sh names the source weight of a root a memory cap killed (modes: ${modes[*]})"
+}
+
 test_ignores_ambient_shellcheck_opts() {
   if ! pinned_ready; then
     pass "SKIP (ShellCheck $REQUIRED not resolved): ambient options regression check"
@@ -2466,6 +2582,8 @@ test_rejects_wrong_shellcheck_version
 test_catches_a_real_lint_defect
 test_rejects_direct_beads_cli_invocations
 test_rejects_direct_beads_cli_in_explicit_core_path
+test_source_boundary_rejects_test_edges_into_production
+test_killed_root_names_its_source_weight
 test_ignores_ambient_shellcheck_opts
 test_clean_fixture_passes
 test_jobs_are_deterministic_and_complete

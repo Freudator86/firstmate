@@ -20,7 +20,7 @@ set -u
 
 # shellcheck source=tests/lib.sh
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
-# shellcheck source=bin/fm-tmux-lib.sh
+# shellcheck source=bin/fm-tmux-lib.sh # Followed once for context: it calls this test's tmux stub.
 . "$ROOT/bin/fm-tmux-lib.sh"
 
 fm_live_gate opt-in FM_HOST_MIRROR_LIVE_E2E jq tmux

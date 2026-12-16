@@ -10,7 +10,7 @@ TMP_ROOT=$(fm_test_tmproot fm-watch-open-decisions)
 export FM_HOME="$TMP_ROOT" FM_STATE_OVERRIDE="$TMP_ROOT/state"
 export FM_CONFIG_OVERRIDE="$TMP_ROOT/config"
 mkdir -p "$FM_STATE_OVERRIDE" "$FM_CONFIG_OVERRIDE"
-# shellcheck source=bin/fm-watch.sh
+# shellcheck source=bin/fm-watch.sh # Followed once for context: it reads the settings and calls the stubs this test defines.
 . "$ROOT/bin/fm-watch.sh"
 
 FM_OPEN_DECISION_OVERDUE_SECS=100
