@@ -83,8 +83,8 @@ The timing-aggregate job then runs `bin/fm-ci-budget-warn.sh`, which emits a Git
 ## Lint partitions and end-to-end latency
 
 `bin/fm-lint.sh` owns four canonical CI partitions.
-Each partition attempts full source-aware ShellCheck analysis and runs workflow validation, backend-purity, and source-boundary checks.
-Pull requests pass `--changed` so only the canonical-set files changed since the merge-base are analyzed, still with `--external-sources` and full dataflow.
+Each partition runs the lint owner's two ShellCheck passes per root and the workflow validation, backend-purity, and source-boundary checks.
+Pull requests pass `--changed` so only the canonical-set files changed since the merge-base are analyzed, with the same two passes.
 A change to lint definition files (`bin/fm-lint.sh`, `bin/fm-lint-workflows.sh`, the pinned installers, or `bin/fm-timeout-lib.sh`), including a delete or rename of any of those paths, upgrades that PR to the full canonical set.
 A change to a file that another canonical script sources, found from `# shellcheck source=` directives rather than a hand list, also upgrades to the full set so an unchanged consumer cannot hide a new ShellCheck finding from the PR and then fail the full gate on main.
 A delete or rename of that helper counts, including the old path of a rename.
@@ -92,8 +92,8 @@ Main pushes keep the full canonical gate.
 CI caches the pinned ShellCheck and actionlint binaries and skips the download when the pin is already present.
 `FM_LINT_JOBS=1` stays in force because a second concurrent ShellCheck process does not fit the hosted runner's memory envelope.
 
-CI requires its per-root bounds, so an unenforceable deadline or address-space limit refuses lint rather than running uncapped; the script header owns the envelope, per-root execution contract, and memory fallback.
-Its `--list-files` interface exposes partition membership; `tests/fm-lint.test.sh` verifies complete/disjoint executed roots, `--changed` source-aware analysis, definition-file upgrades, and fallback reporting.
+CI requires its per-root bounds, so an unenforceable deadline or address-space limit refuses lint rather than running uncapped; the script header owns the envelope, the per-root pass contract, and what a memory failure reports.
+Its `--list-files` interface exposes partition membership; `tests/fm-lint.test.sh` verifies complete/disjoint executed roots, the two passes in every mode, definition-file upgrades, and memory-failure reporting.
 The workflow uploads each partition's quiet telemetry plus its per-root lifecycle sidecar to distinguish analysis cost, memory use, and host contention.
 
 The packing target is a complete green run under fifteen minutes including start delay.
