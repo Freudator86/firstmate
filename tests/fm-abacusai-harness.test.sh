@@ -7,17 +7,17 @@
 set -u
 # shellcheck source=tests/fixtures.sh
 . "$(dirname "${BASH_SOURCE[0]}")/fixtures.sh"
-# shellcheck source=bin/fm-control-lib.sh
+# shellcheck source=/dev/null # Analyzed separately as a canonical lint root.
 . "$ROOT/bin/fm-control-lib.sh"
-# shellcheck source=bin/fm-busy-lib.sh
+# shellcheck source=/dev/null # Analyzed separately as a canonical lint root.
 . "$ROOT/bin/fm-busy-lib.sh"
-# shellcheck source=bin/fm-composer-lib.sh
+# shellcheck source=/dev/null # Analyzed separately as a canonical lint root.
 . "$ROOT/bin/fm-composer-lib.sh"
-# shellcheck source=bin/fm-agent-process-lib.sh
+# shellcheck source=/dev/null # Analyzed separately as a canonical lint root.
 . "$ROOT/bin/fm-agent-process-lib.sh"
-# shellcheck source=bin/fm-abacusai-lib.sh
+# shellcheck source=/dev/null # Analyzed separately as a canonical lint root.
 . "$ROOT/bin/fm-abacusai-lib.sh"
-# shellcheck source=bin/fm-tmux-lib.sh
+# shellcheck source=/dev/null # Analyzed separately as a canonical lint root.
 . "$ROOT/bin/fm-tmux-lib.sh"
 TMP_ROOT=$(fm_test_tmproot fm-abacusai-harness)
 HARNESS="$ROOT/bin/fm-harness.sh"

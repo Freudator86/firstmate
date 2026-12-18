@@ -18,7 +18,7 @@ AFK_START="$ROOT/bin/fm-afk-start.sh"
 # pane/submit helpers become defined.
 if [ -z "${FM_TEST_DAEMON_SOURCED:-}" ]; then
   export FM_TEST_DAEMON_SOURCED=1
-  # shellcheck source=bin/fm-supervise-daemon.sh
+  # shellcheck source=bin/fm-supervise-daemon.sh # Followed once for context: it reads FM_DAEMON_DIR and the wedge-alarm state this test sets.
   . "$DAEMON"
 fi
 
@@ -502,6 +502,7 @@ EOF
   chmod +x "$fakebin/fm-wake-drain.sh"
   (
     FM_DAEMON_DIR="$fakebin"
+    # shellcheck disable=SC2329 # Stub the sourced daemon runtime calls.
     handle_wake() { printf '%s\n' "$1" >> "$attempts"; [ "$1" != 'signal: first' ]; }
     ! handle_durable_wakes fallback "$state"
   ) || fail "a failed wake classification was acknowledged"
@@ -851,7 +852,9 @@ test_stale_diagnostic_wedge_survives_busy_housekeeping() {
       && echo $(( $(date +%s) - 500 )) > "$state/.subsuper-paused-$key"
 
     (
+      # shellcheck disable=SC2329 # Stub the sourced daemon runtime calls.
       kill() { printf 'kill %s\n' "$*" >> "$action_log"; }
+      # shellcheck disable=SC2329 # Stub the sourced daemon runtime calls.
       fm_backend_send_text_submit() { printf 'interrupt %s\n' "$*" >> "$action_log"; }
       LOG="$dir/daemon.log" FM_STATE_OVERRIDE="$state" handle_wake "$reason" "$state"
       PATH="$fakebin:$PATH" FM_FAKE_TMUX_WINDOW="$win" FM_FAKE_TMUX_CAPTURE="$pane" \
@@ -1419,6 +1422,7 @@ test_housekeeping_overdue_pause_opens_one_decision_in_away_mode() {
   fm_write_meta "$state/$task.meta" "window=$win" "worktree=$dir/wt" "kind=ship" "harness=pi"
   printf '%s\n' "$(( $(date +%s) - 5000 ))" > "$state/.subsuper-paused-$key"
   sleep 2
+  # shellcheck source=/dev/null # Analyzed separately as a canonical lint root.
   FM_STATE_OVERRIDE="$state" . "$ROOT/bin/fm-wake-lib.sh"
 
   PATH="$fakebin:$PATH" FM_FAKE_TMUX_WINDOW="$win" FM_FAKE_TMUX_CAPTURE="$pane" \
@@ -1511,6 +1515,7 @@ test_housekeeping_overdue_queue_failure_leaves_decision_open() {
   FM_HOME="$dir" FM_STATE_OVERRIDE="$state" "$ROOT/bin/fm-afk-contract.sh" enter --words 'fixture words' >/dev/null 2>&1 || fail "fixture: could not record away posture"
   echo $(( $(date +%s) - 5000 )) > "$state/.subsuper-paused-$task"
   sleep 2
+  # shellcheck source=/dev/null # Analyzed separately as a canonical lint root.
   FM_STATE_OVERRIDE="$state" . "$ROOT/bin/fm-wake-lib.sh"
   real_escalate_add=$(declare -f escalate_add)
   escalate_add() { return 1; }
@@ -1538,6 +1543,7 @@ test_watcher_overdue_marker_does_not_hide_blocker_from_daemon() {
   printf 'blocked [key=paused-overdue-%s]: paused 90s, wait overdue - decide or release\n' "$task" >> "$statusf"
   fm_write_meta "$state/$task.meta" "window=$win" "worktree=$dir/wt" "kind=ship" "harness=pi"
   (
+    # shellcheck source=/dev/null # Analyzed separately as a canonical lint root.
     FM_HOME="$dir" FM_STATE_OVERRIDE="$state" FM_ESCALATE_BATCH_SECS=999999 . "$ROOT/bin/fm-wake-lib.sh"
     if [ "$(uname)" = Darwin ]; then identity=$(/usr/bin/stat -f '%d %i' "$statusf"); else identity=$(stat -c '%d %i' "$statusf"); fi
     printf '%s:%s\n' "$identity" "$size" > "$state/.paused-overdue-$task"
@@ -1560,6 +1566,7 @@ test_overdue_open_decision_without_marker_is_not_repeated() {
   printf '%s\n' "$(( $(date +%s) - 5000 ))" > "$state/.subsuper-paused-$task"
   sleep 2
   (
+    # shellcheck source=/dev/null # Analyzed separately as a canonical lint root.
     FM_HOME="$dir" FM_STATE_OVERRIDE="$state" FM_PAUSE_UNDATED_MAX_SECS=1 FM_ESCALATE_BATCH_SECS=999999 . "$ROOT/bin/fm-wake-lib.sh"
     housekeeping "$state"
     [ "$(grep -cF "blocked [key=paused-overdue-$task]" "$statusf")" -eq 1 ] || fail "an interrupted emission opened a second decision"
@@ -1584,6 +1591,7 @@ test_housekeeping_overdue_queue_failure_resume_discards() {
         FM_HOME="$dir" FM_STATE_OVERRIDE="$state" "$ROOT/bin/fm-afk-contract.sh" enter --words fixture >/dev/null 2>&1 || fail "fixture: away posture"
         printf '%s\n' "$(( $(date +%s) - 5000 ))" > "$state/.subsuper-paused-$task"
         sleep 2
+        # shellcheck source=/dev/null # Analyzed separately as a canonical lint root.
         . "$ROOT/bin/fm-wake-lib.sh"
         # Prefix assignments on a sourced file last only while it is sourced, so each
         # daemon call carries the fixture environment itself.
@@ -1645,6 +1653,7 @@ test_overdue_reconcile_ignores_unrelated_and_repeated_pause() {
       configured-resolve) printf 'working: resumed\n' >> "$statusf" ;;
     esac
     (
+      # shellcheck source=/dev/null # Analyzed separately as a canonical lint root.
       FM_HOME="$dir" FM_STATE_OVERRIDE="$state" . "$ROOT/bin/fm-wake-lib.sh"
       if [ "$event" = custom ]; then
         FM_HOME="$dir" FM_STATE_OVERRIDE="$state" FM_CLASSIFY_PAUSED_VERB=holding reconcile_overdue_pause "$state" "$task"
@@ -1682,9 +1691,11 @@ test_housekeeping_overdue_initial_publication_reconciles_resume() {
       FM_HOME="$dir" FM_STATE_OVERRIDE="$state" "$ROOT/bin/fm-afk-contract.sh" enter --words fixture >/dev/null 2>&1 || fail "fixture: away posture"
       printf '%s\n' "$(( $(date +%s) - 5000 ))" > "$state/.subsuper-paused-$task"
       sleep 2
+      # shellcheck source=/dev/null # Analyzed separately as a canonical lint root.
       FM_HOME="$dir" FM_STATE_OVERRIDE="$state" . "$ROOT/bin/fm-wake-lib.sh"
       original_append=$(declare -f fm_wake_status_append_self_announced)
       eval "${original_append/fm_wake_status_append_self_announced ()/original_append_impl ()}"
+      # shellcheck disable=SC2329 # Stub the sourced daemon runtime calls.
       fm_wake_status_append_self_announced() {
         case "$3" in blocked*)
           [ "$timing" != before ] || printf 'working: resumed\n' >> "$2"
@@ -1717,6 +1728,7 @@ test_housekeeping_quiet_overdue_pause_opens_decision() {
   FM_HOME="$dir" FM_STATE_OVERRIDE="$state" FM_AFK_MODE=quiet "$ROOT/bin/fm-afk-contract.sh" enter --words 'fixture words' >/dev/null 2>&1 \
     || fail "fixture: could not record the quiet posture"
   sleep 2
+  # shellcheck source=/dev/null # Analyzed separately as a canonical lint root.
   FM_STATE_OVERRIDE="$state" . "$ROOT/bin/fm-wake-lib.sh"
   PATH="$fakebin:$PATH" FM_FAKE_TMUX_WINDOW="$win" FM_FAKE_TMUX_CAPTURE="$pane" \
     FM_HOME="$dir" FM_STATE_OVERRIDE="$state" FM_PAUSE_UNDATED_MAX_SECS=1 \
@@ -1742,6 +1754,7 @@ test_housekeeping_overdue_pause_preserves_prior_actionable_event() {
   echo $(( $(date +%s) - 5000 )) > "$state/.subsuper-paused-$task"
   echo $(( $(date +%s) - 5000 )) > "$state/.subsuper-last-scan"
   sleep 2
+  # shellcheck source=/dev/null # Analyzed separately as a canonical lint root.
   FM_STATE_OVERRIDE="$state" . "$ROOT/bin/fm-wake-lib.sh"
 
   PATH="$fakebin:$PATH" FM_FAKE_TMUX_WINDOW="$win" FM_FAKE_TMUX_CAPTURE="$pane" \
@@ -3658,6 +3671,7 @@ test_discover_supervisor_hc() {
 # adapter's two-threads error, anything else: that thread id).
 t3_discovery_stub() {
   fm_backend_source t3code || fail "could not source the t3code adapter"
+  # shellcheck disable=SC2329 # Stub the sourced daemon runtime calls.
   fm_backend_t3code_thread_for_home() {
     printf '%s\n' "$1" >> "${FM_FAKE_T3_CALLS:?}"
     case "${FM_FAKE_T3_THREAD:-}" in
@@ -3746,7 +3760,9 @@ test_pane_is_busy_t3code_trusts_native_verdict_without_capture() {
   dir=$(make_supercase primary-t3code-busy)
   (
     fm_backend_source t3code || fail "could not source the t3code adapter"
+    # shellcheck disable=SC2329 # Stub the sourced daemon runtime calls.
     fm_backend_capture() { : > "$dir/capture-called"; }
+    # shellcheck disable=SC2329 # Stub the sourced daemon runtime calls.
     fm_backend_t3code_probe() {
       [ "$1" = thread-captain ] || : > "$dir/unexpected-probe"
       printf '%s' "${FM_FAKE_T3_ROW:?}"
@@ -3770,7 +3786,9 @@ test_pane_is_busy_herdr_native_busy_state() {
   local dir
   dir=$(make_supercase primary-herdr-busy)
   (
+    # shellcheck disable=SC2329 # Stub the sourced daemon runtime calls.
     fm_backend_busy_state() { [ "$1" = herdr ] && [ "$2" = "default:w1:p2" ] || fail "unexpected busy_state args: $1 $2"; printf 'busy'; }
+    # shellcheck disable=SC2329 # Stub the sourced daemon runtime calls.
     fm_backend_capture() { fail "capture should not be consulted when busy_state is conclusive"; }
     FM_STATE_OVERRIDE="$dir/state" FM_DAEMON_PRIMARY_HARNESS=claude pane_is_busy "default:w1:p2" herdr \
       || fail "pane_is_busy should report busy from herdr's native busy_state"
@@ -3780,7 +3798,9 @@ test_pane_is_busy_herdr_native_busy_state() {
 
 test_primary_busy_guard_is_harness_scoped() {
   (
+    # shellcheck disable=SC2329 # Stub the sourced daemon runtime calls.
     fm_backend_busy_state() { printf 'unknown'; }
+    # shellcheck disable=SC2329 # Stub the sourced daemon runtime calls.
     fm_backend_capture() { printf 'esc interrupt\n'; }
     if FM_DAEMON_PRIMARY_HARNESS=claude pane_is_busy "default:w1:p2" herdr; then
       fail "OpenCode's rendered signature must not classify a Claude primary busy"
@@ -3803,16 +3823,19 @@ test_pane_is_busy_defaults_to_tmux_when_backend_omitted() {
 
 test_pane_input_pending_herdr_dispatch() {
   (
+    # shellcheck disable=SC2329 # Stub the sourced daemon runtime calls.
     fm_backend_composer_state() { [ "$1" = herdr ] && [ "$2" = "default:w1:p2" ] || fail "unexpected composer_state args: $1 $2"; printf 'pending'; }
     pane_input_pending "default:w1:p2" herdr || fail "pane_input_pending should report pending from herdr composer_state"
   ) || fail "herdr pane_input_pending (pending case) subshell failed"
   (
+    # shellcheck disable=SC2329 # Stub the sourced daemon runtime calls.
     fm_backend_composer_state() { printf 'empty'; }
     if pane_input_pending "default:w1:p2" herdr; then
       fail "pane_input_pending should report not-pending for an empty herdr composer"
     fi
   ) || fail "herdr pane_input_pending (empty case) subshell failed"
   (
+    # shellcheck disable=SC2329 # Stub the sourced daemon runtime calls.
     fm_backend_composer_state() { printf 'future-state'; }
     pane_input_pending "default:w1:p2" herdr \
       || fail "pane_input_pending should defer on an unrecognized composer state"
@@ -3826,9 +3849,13 @@ test_inject_msg_herdr_busy_guard_defers() {
   state="$dir/state"
   afk_enter "$state"
   (
+    # shellcheck disable=SC2329 # Stub the sourced daemon runtime calls.
     fm_backend_target_exists() { [ "$1" = herdr ] && [ "$2" = "default:w1:p2" ] || fail "unexpected target_exists args: $1 $2"; return 0; }
+    # shellcheck disable=SC2329 # Stub the sourced daemon runtime calls.
     pane_is_busy() { return 0; }
+    # shellcheck disable=SC2329 # Stub the sourced daemon runtime calls.
     fm_backend_composer_state() { fail "composer_state should not be consulted once the busy-guard already deferred"; }
+    # shellcheck disable=SC2329 # Stub the sourced daemon runtime calls.
     fm_backend_send_text_submit() { fail "send_text_submit should not run when the busy-guard defers"; }
     if FM_SUPERVISOR_BACKEND=herdr FM_SUPERVISOR_TARGET="default:w1:p2" inject_msg "hello" "$state"; then
       fail "inject_msg should defer (return non-zero) when the herdr supervisor pane is busy"
@@ -3843,9 +3870,13 @@ test_inject_msg_herdr_composer_guard_defers() {
   state="$dir/state"
   afk_enter "$state"
   (
+    # shellcheck disable=SC2329 # Stub the sourced daemon runtime calls.
     fm_backend_target_exists() { return 0; }
+    # shellcheck disable=SC2329 # Stub the sourced daemon runtime calls.
     pane_is_busy() { return 1; }
+    # shellcheck disable=SC2329 # Stub the sourced daemon runtime calls.
     fm_backend_composer_state() { [ "$1" = herdr ] && [ "$2" = "default:w1:p2" ] || fail "unexpected composer_state args: $1 $2"; printf 'pending'; }
+    # shellcheck disable=SC2329 # Stub the sourced daemon runtime calls.
     fm_backend_send_text_submit() { fail "send_text_submit should not run when the composer-guard defers"; }
     if FM_SUPERVISOR_BACKEND=herdr FM_SUPERVISOR_TARGET="default:w1:p2" inject_msg "hello" "$state"; then
       fail "inject_msg should defer when the herdr composer has pending input"
@@ -3860,8 +3891,11 @@ test_inject_msg_herdr_pane_gone_defers() {
   state="$dir/state"
   afk_enter "$state"
   (
+    # shellcheck disable=SC2329 # Stub the sourced daemon runtime calls.
     fm_backend_target_exists() { return 1; }
+    # shellcheck disable=SC2329 # Stub the sourced daemon runtime calls.
     pane_is_busy() { fail "busy guard should not be consulted once the pane-exists check already failed"; }
+    # shellcheck disable=SC2329 # Stub the sourced daemon runtime calls.
     fm_backend_send_text_submit() { fail "send_text_submit should not run when the pane does not exist"; }
     if FM_SUPERVISOR_BACKEND=herdr FM_SUPERVISOR_TARGET="default:w1:gone" inject_msg "hello" "$state"; then
       fail "inject_msg should defer when the herdr target does not exist"
@@ -3876,9 +3910,13 @@ test_inject_msg_herdr_submits_through_backend_dispatch() {
   state="$dir/state"
   afk_enter "$state"
   (
+    # shellcheck disable=SC2329 # Stub the sourced daemon runtime calls.
     fm_backend_target_exists() { return 0; }
+    # shellcheck disable=SC2329 # Stub the sourced daemon runtime calls.
     pane_is_busy() { return 1; }
+    # shellcheck disable=SC2329 # Stub the sourced daemon runtime calls.
     fm_backend_composer_state() { printf 'empty'; }
+    # shellcheck disable=SC2329 # Stub the sourced daemon runtime calls.
     fm_backend_send_text_submit() {
       [ "$1" = herdr ] && [ "$2" = "default:w1:p2" ] || fail "unexpected send_text_submit args: $1 $2"
       printf '%s\n' "$3" > "$dir/sent.log"
@@ -3903,9 +3941,13 @@ test_inject_msg_defers_on_dead_shell_unknown() {
   state="$dir/state"
   afk_enter "$state"
   (
+    # shellcheck disable=SC2329 # Stub the sourced daemon runtime calls.
     fm_backend_target_exists() { return 0; }
+    # shellcheck disable=SC2329 # Stub the sourced daemon runtime calls.
     pane_is_busy() { return 1; }
+    # shellcheck disable=SC2329 # Stub the sourced daemon runtime calls.
     fm_backend_composer_state() { printf 'unknown'; }
+    # shellcheck disable=SC2329 # Stub the sourced daemon runtime calls.
     fm_backend_send_text_submit() { fail "send_text_submit must NOT run when the composer is a dead shell (unknown)"; }
     if FM_SUPERVISOR_BACKEND=herdr FM_SUPERVISOR_TARGET="default:w1:p2" inject_msg "hello" "$state"; then
       fail "inject_msg should defer (never inject) when the composer reads unknown (dead shell / unreadable)"
@@ -3920,9 +3962,13 @@ test_inject_msg_defers_on_unrecognized_composer_state() {
   state="$dir/state"
   afk_enter "$state"
   (
+    # shellcheck disable=SC2329 # Stub the sourced daemon runtime calls.
     fm_backend_target_exists() { return 0; }
+    # shellcheck disable=SC2329 # Stub the sourced daemon runtime calls.
     pane_is_busy() { return 1; }
+    # shellcheck disable=SC2329 # Stub the sourced daemon runtime calls.
     fm_backend_composer_state() { printf 'future-state'; }
+    # shellcheck disable=SC2329 # Stub the sourced daemon runtime calls.
     fm_backend_send_text_submit() { fail "send_text_submit must not run for an unrecognized composer state"; }
     if FM_SUPERVISOR_BACKEND=herdr FM_SUPERVISOR_TARGET="default:w1:p2" inject_msg "hello" "$state"; then
       fail "inject_msg should defer on an unrecognized composer state"

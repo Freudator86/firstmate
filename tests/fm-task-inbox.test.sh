@@ -37,7 +37,7 @@ set -u
 # shellcheck source=tests/wake-helpers.sh
 . "$(dirname "${BASH_SOURCE[0]}")/wake-helpers.sh"
 
-# shellcheck source=bin/fm-timeout-lib.sh
+# shellcheck source=/dev/null # Analyzed separately as a canonical lint root.
 . "$ROOT/bin/fm-timeout-lib.sh"
 
 WATCH="$ROOT/bin/fm-watch.sh"
