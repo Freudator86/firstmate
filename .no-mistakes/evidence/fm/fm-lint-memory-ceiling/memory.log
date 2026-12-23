@@ -1,0 +1,10 @@
+$ timeout --kill-after=3 40 bash bin/fm-lint.sh --jobs 1 --telemetry /home/quartermaster/.no-mistakes/evidence/01M9WR93PMAS65P8AT01D4T19D/memory.tsv /home/quartermaster/.no-mistakes/worktrees/d2d8bc055eaf/01M9WR93PMAS65P8AT01D4T19D/.live-lint-check/growth.sh
+ENV {"FM_LINT_ROOT_MEMORY_KIB": "49152"}
+fm-lint.sh: ShellCheck 0.11.0 (pinned 0.11.0)
+fm-lint.sh: full ShellCheck extended analysis enabled
+fm-lint: end /home/quartermaster/.no-mistakes/worktrees/d2d8bc055eaf/01M9WR93PMAS65P8AT01D4T19D/.live-lint-check/growth.sh reason=memory rc=98 duration_ms=377 rss_kib=74960
+fm-lint: FAILED /home/quartermaster/.no-mistakes/worktrees/d2d8bc055eaf/01M9WR93PMAS65P8AT01D4T19D/.live-lint-check/growth.sh: exceeded the per-file resident memory limit of 49152 KiB (FM_LINT_ROOT_MEMORY_KIB), peak RSS 74960 KiB; not analysed, not counted clean
+fm-lint.sh: 1 root(s) could not be analysed and fail lint:
+fm-lint: FAILED /home/quartermaster/.no-mistakes/worktrees/d2d8bc055eaf/01M9WR93PMAS65P8AT01D4T19D/.live-lint-check/growth.sh: exceeded the per-file resident memory limit of 49152 KiB (FM_LINT_ROOT_MEMORY_KIB), peak RSS 74960 KiB; not analysed, not counted clean
+
+exit=98

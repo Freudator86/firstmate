@@ -1,0 +1,24 @@
+format	fm-lint-roots-v1
+meta	shellcheck_version	0.11.0
+meta	platform	Linux x86_64
+meta	image_os	unknown
+meta	image_version	unknown
+meta	mode	full
+meta	partition	all
+meta	jobs	1
+meta	memory_available_kib	23021688
+meta	memory_reserve_kib	2097152
+meta	memory_jobs_bound	1
+meta	bounds_enforced	1
+meta	root_deadline_seconds	1
+meta	root_kill_grace_seconds	1
+meta	root_memory_limit_kib	16777216
+meta	timing_mechanism	perl
+begin	1	/home/quartermaster/.no-mistakes/worktrees/d2d8bc055eaf/01M9WR93PMAS65P8AT01D4T19D/.test-tmp/fm-lint-bound-deadline.vRlGMa/ok.sh	0	full	1797339587054
+end	1	/home/quartermaster/.no-mistakes/worktrees/d2d8bc055eaf/01M9WR93PMAS65P8AT01D4T19D/.test-tmp/fm-lint-bound-deadline.vRlGMa/ok.sh	0	full	1797339587054	1797339587221	167	0	ok	3216	1
+begin	2	/home/quartermaster/.no-mistakes/worktrees/d2d8bc055eaf/01M9WR93PMAS65P8AT01D4T19D/.test-tmp/fm-lint-bound-deadline.vRlGMa/blocker.sh	1	full	1797339587229
+end	2	/home/quartermaster/.no-mistakes/worktrees/d2d8bc055eaf/01M9WR93PMAS65P8AT01D4T19D/.test-tmp/fm-lint-bound-deadline.vRlGMa/blocker.sh	1	full	1797339587229	1797339588305	1076	124	timeout	unavailable	1
+meta	roots_begun	2
+meta	roots_completed	2
+meta	roots_unfinished	0
+meta	result_exit	124

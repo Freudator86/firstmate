@@ -1,0 +1,82 @@
+[
+  {
+    "case": "enforced",
+    "rc": 0,
+    "peak_tree_rss_kib": 100988,
+    "real_shellcheck_env": {
+      "1935870": "FM_SHELLCHECK_NOCAP=1"
+    },
+    "safety_tripped": false,
+    "remaining_processes": []
+  },
+  {
+    "case": "disabled",
+    "rc": 0,
+    "peak_tree_rss_kib": 83920,
+    "real_shellcheck_env": {
+      "1936786": "unset"
+    },
+    "safety_tripped": false,
+    "remaining_processes": []
+  },
+  {
+    "case": "fallback",
+    "rc": 0,
+    "peak_tree_rss_kib": 83600,
+    "real_shellcheck_env": {
+      "1938058": "unset"
+    },
+    "safety_tripped": false,
+    "remaining_processes": []
+  },
+  {
+    "case": "refused",
+    "rc": 2,
+    "peak_tree_rss_kib": 3828,
+    "real_shellcheck_env": {},
+    "safety_tripped": false,
+    "remaining_processes": []
+  },
+  {
+    "case": "jobs-small",
+    "rc": 0,
+    "peak_tree_rss_kib": 192760,
+    "real_shellcheck_env": {
+      "1940356": "FM_SHELLCHECK_NOCAP=1",
+      "1940348": "FM_SHELLCHECK_NOCAP=1"
+    },
+    "safety_tripped": false,
+    "remaining_processes": []
+  },
+  {
+    "case": "jobs-large",
+    "rc": 0,
+    "peak_tree_rss_kib": 100952,
+    "real_shellcheck_env": {
+      "1942293": "FM_SHELLCHECK_NOCAP=1",
+      "1942766": "FM_SHELLCHECK_NOCAP=1"
+    },
+    "safety_tripped": false,
+    "remaining_processes": []
+  },
+  {
+    "case": "memory",
+    "rc": 98,
+    "peak_tree_rss_kib": 63936,
+    "real_shellcheck_env": {
+      "1945799": "FM_SHELLCHECK_NOCAP=1"
+    },
+    "safety_tripped": false,
+    "remaining_processes": []
+  },
+  {
+    "case": "timeout",
+    "rc": 124,
+    "peak_tree_rss_kib": 89660,
+    "real_shellcheck_env": {
+      "1947564": "FM_SHELLCHECK_NOCAP=1"
+    },
+    "safety_tripped": false,
+    "remaining_processes": []
+  }
+]

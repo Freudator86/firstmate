@@ -1,0 +1,4 @@
+ok - RSS guard kills its whole group despite marker open or close failures
+ok - jobs=1 and jobs=2 stop complete worker trees with and without telemetry
+ok - a root pinned at the wall deadline fails by name, reaps its tree, and leaves the sentinel alive
+ok - local exclusion sweep requires every analysis to complete

@@ -1,0 +1,3 @@
+{"event": "invoke", "nocap": null, "args": ["--version"], "time": 1797342986.5700467}
+{"event": "exit", "rc": 0, "peak_rss": 7216, "peak_vm": 17304, "time": 1797342986.5961943}
+{"event": "invoke", "nocap": "1", "args": ["--norc", "--external-sources", "--", "/home/quartermaster/.no-mistakes/worktrees/d2d8bc055eaf/01M9WR93PMAS65P8AT01D4T19D/.live-lint-check/growth.sh"], "time": 1797342987.8974092}

@@ -1,0 +1,5 @@
+Previously failing root: 1	tests/fm-procevent.test.sh
+Command exited with non-zero status 1
+max_rss_kib=4525280
+Diagnostics:
+tests/fm-procevent.test.sh:17:3: note: Not following: tests/lib.sh was not specified as input (see shellcheck -x). [SC1091]

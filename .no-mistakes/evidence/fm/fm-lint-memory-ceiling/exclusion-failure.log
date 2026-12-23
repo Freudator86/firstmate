@@ -1,0 +1,4 @@
+ok - local exclusion sweep requires every analysis to complete
+tests/fm-lint.test.sh: line 1069: 173074 Killed                  shellcheck --norc --format gcc -- "$path" > "$outdir/$index.gcc" 2> "$outdir/$index.stderr"
+not ok - completeness sweep analysis failed: tests/fm-procevent.test.sh (exit 137)
+

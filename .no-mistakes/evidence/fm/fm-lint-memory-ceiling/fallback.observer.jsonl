@@ -1,0 +1,4 @@
+{"event": "invoke", "nocap": null, "args": ["--version"], "time": 1797342983.8939555}
+{"event": "exit", "rc": 0, "peak_rss": 7224, "peak_vm": 17304, "time": 1797342983.914837}
+{"event": "invoke", "nocap": null, "args": ["--norc", "--external-sources", "--", "/home/quartermaster/.no-mistakes/worktrees/d2d8bc055eaf/01M9WR93PMAS65P8AT01D4T19D/.live-lint-check/clean.sh"], "time": 1797342985.1790268}
+{"event": "exit", "rc": 0, "peak_rss": 11108, "peak_vm": 1073763228, "time": 1797342985.2101688}

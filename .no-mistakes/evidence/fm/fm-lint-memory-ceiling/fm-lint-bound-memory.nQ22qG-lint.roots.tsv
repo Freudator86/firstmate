@@ -1,0 +1,26 @@
+format	fm-lint-roots-v1
+meta	shellcheck_version	0.11.0
+meta	platform	Linux x86_64
+meta	image_os	unknown
+meta	image_version	unknown
+meta	mode	full
+meta	partition	all
+meta	jobs	1
+meta	memory_available_kib	23317954
+meta	memory_reserve_kib	2097152
+meta	memory_jobs_bound	80
+meta	bounds_enforced	1
+meta	root_deadline_seconds	600
+meta	root_kill_grace_seconds	5
+meta	root_memory_limit_kib	262144
+meta	timing_mechanism	perl
+begin	1	/home/quartermaster/.no-mistakes/worktrees/d2d8bc055eaf/01M9WR93PMAS65P8AT01D4T19D/.test-tmp/fm-lint-bound-memory.nQ22qG/ok.sh	0	full	1797341876026
+end	1	/home/quartermaster/.no-mistakes/worktrees/d2d8bc055eaf/01M9WR93PMAS65P8AT01D4T19D/.test-tmp/fm-lint-bound-memory.nQ22qG/ok.sh	0	full	1797341876026	1797341876094	68	0	ok	3140	1
+begin	3	/home/quartermaster/.no-mistakes/worktrees/d2d8bc055eaf/01M9WR93PMAS65P8AT01D4T19D/.test-tmp/fm-lint-bound-memory.nQ22qG/virtual.sh	0	full	1797341876094
+end	3	/home/quartermaster/.no-mistakes/worktrees/d2d8bc055eaf/01M9WR93PMAS65P8AT01D4T19D/.test-tmp/fm-lint-bound-memory.nQ22qG/virtual.sh	0	full	1797341876094	1797341877169	1075	0	ok	9160	1
+begin	2	/home/quartermaster/.no-mistakes/worktrees/d2d8bc055eaf/01M9WR93PMAS65P8AT01D4T19D/.test-tmp/fm-lint-bound-memory.nQ22qG/hoarder.sh	1	full	1797341877177
+end	2	/home/quartermaster/.no-mistakes/worktrees/d2d8bc055eaf/01M9WR93PMAS65P8AT01D4T19D/.test-tmp/fm-lint-bound-memory.nQ22qG/hoarder.sh	1	full	1797341877177	1797341877851	674	98	memory	307004	1
+meta	roots_begun	3
+meta	roots_completed	3
+meta	roots_unfinished	0
+meta	result_exit	98

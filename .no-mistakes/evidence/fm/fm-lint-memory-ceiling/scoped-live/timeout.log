@@ -1,0 +1,6 @@
+fm-lint.sh: ShellCheck 0.11.0 (pinned 0.11.0)
+fm-lint.sh: full ShellCheck extended analysis enabled
+fm-lint: end /home/quartermaster/.no-mistakes/worktrees/d2d8bc055eaf/01M9WR93PMAS65P8AT01D4T19D/.live-validation/slow.sh reason=timeout rc=124 duration_ms=1075 rss_kib=unavailable
+fm-lint: FAILED /home/quartermaster/.no-mistakes/worktrees/d2d8bc055eaf/01M9WR93PMAS65P8AT01D4T19D/.live-validation/slow.sh: exceeded the per-file time limit of 1s (FM_LINT_ROOT_SECONDS); not analysed, not counted clean
+fm-lint.sh: 1 root(s) could not be analysed and fail lint:
+fm-lint: FAILED /home/quartermaster/.no-mistakes/worktrees/d2d8bc055eaf/01M9WR93PMAS65P8AT01D4T19D/.live-validation/slow.sh: exceeded the per-file time limit of 1s (FM_LINT_ROOT_SECONDS); not analysed, not counted clean

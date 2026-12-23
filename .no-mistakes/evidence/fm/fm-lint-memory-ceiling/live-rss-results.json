@@ -1,0 +1,128 @@
+[
+  {
+    "scenario": "virtual",
+    "exit": 0,
+    "seconds": 0.563,
+    "limit_kib": 32768,
+    "allocation_bytes": 1073741824,
+    "processes": [
+      {
+        "pid": 2253316,
+        "state": "absent"
+      },
+      {
+        "pid": 2253330,
+        "state": "absent"
+      }
+    ],
+    "stdout": "",
+    "stderr": "",
+    "rss_evidence": "max_rss_kib=9380\n",
+    "guard_evidence": null
+  },
+  {
+    "scenario": "resident",
+    "exit": 137,
+    "seconds": 0.159,
+    "limit_kib": 32768,
+    "allocation_bytes": 67108864,
+    "processes": [
+      {
+        "pid": 2254986,
+        "state": "absent"
+      },
+      {
+        "pid": 2255032,
+        "state": "absent"
+      }
+    ],
+    "stdout": "",
+    "stderr": "",
+    "rss_evidence": "",
+    "guard_evidence": "max_rss_kib=90200\n"
+  },
+  {
+    "scenario": "aggregate",
+    "exit": 137,
+    "seconds": 0.159,
+    "limit_kib": 65536,
+    "allocation_bytes": 83886080,
+    "processes": [
+      {
+        "pid": 2255417,
+        "state": "absent"
+      },
+      {
+        "pid": 2255436,
+        "state": "absent"
+      }
+    ],
+    "stdout": "",
+    "stderr": "",
+    "rss_evidence": "",
+    "guard_evidence": "max_rss_kib=106780\n"
+  },
+  {
+    "scenario": "marker-open-failure",
+    "exit": 137,
+    "seconds": 0.159,
+    "limit_kib": 32768,
+    "allocation_bytes": 67108864,
+    "processes": [
+      {
+        "pid": 2255808,
+        "state": "absent"
+      },
+      {
+        "pid": 2255825,
+        "state": "absent"
+      }
+    ],
+    "stdout": "",
+    "stderr": "",
+    "rss_evidence": "",
+    "guard_evidence": null
+  },
+  {
+    "scenario": "marker-close-failure",
+    "exit": 137,
+    "seconds": 0.159,
+    "limit_kib": 32768,
+    "allocation_bytes": 67108864,
+    "processes": [
+      {
+        "pid": 2256201,
+        "state": "absent"
+      },
+      {
+        "pid": 2256226,
+        "state": "absent"
+      }
+    ],
+    "stdout": "",
+    "stderr": "",
+    "rss_evidence": "",
+    "guard_evidence": null
+  },
+  {
+    "scenario": "deadline",
+    "exit": 124,
+    "seconds": 1.062,
+    "limit_kib": 32768,
+    "allocation_bytes": 0,
+    "processes": [
+      {
+        "pid": 2256638,
+        "state": "absent"
+      },
+      {
+        "pid": 2256665,
+        "state": "absent"
+      }
+    ],
+    "stdout": "",
+    "stderr": "",
+    "rss_evidence": "",
+    "guard_evidence": null
+  }
+]

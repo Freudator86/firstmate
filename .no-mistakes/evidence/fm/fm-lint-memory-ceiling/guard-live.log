@@ -1,0 +1,5 @@
+{"scenario": "resident", "exit": 137, "elapsed": 0.16, "survivors": [], "memory_marker": "max_rss_kib=122672\n", "stdout": "", "stderr": ""}
+{"scenario": "virtual", "exit": 0, "elapsed": 0.46, "survivors": [], "memory_marker": null, "stdout": "", "stderr": ""}
+{"scenario": "marker-open", "exit": 137, "elapsed": 0.17, "survivors": [], "memory_marker": null, "stdout": "", "stderr": ""}
+{"scenario": "marker-close", "exit": 137, "elapsed": 0.17, "survivors": [], "memory_marker": null, "stdout": "", "stderr": ""}
+{"scenario": "deadline", "exit": 124, "elapsed": 2.07, "survivors": [], "memory_marker": null, "stdout": "", "stderr": ""}

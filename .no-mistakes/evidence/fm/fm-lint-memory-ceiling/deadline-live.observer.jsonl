@@ -1,0 +1,6 @@
+{"event": "invoke", "nocap": null, "args": ["--version"], "time": 1797343024.0620556}
+{"event": "pid", "observer": 2104401, "shellcheck": 2104423}
+{"event": "exit", "rc": 0, "peak_rss": 7220, "peak_vm": 17304, "time": 1797343024.0780942}
+{"event": "invoke", "nocap": "1", "args": ["--norc", "--external-sources", "--", "/home/quartermaster/.no-mistakes/worktrees/d2d8bc055eaf/01M9WR93PMAS65P8AT01D4T19D/.live-lint-check/growth.sh"], "time": 1797343025.3861535}
+{"event": "pid", "observer": 2105582, "shellcheck": 2105602}
+{"event": "exit", "rc": 0, "peak_rss": 110120, "peak_vm": 1073763228, "time": 1797343026.0539649}

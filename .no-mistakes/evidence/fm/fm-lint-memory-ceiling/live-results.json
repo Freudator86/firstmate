@@ -1,0 +1,42 @@
+[
+  {
+    "name": "bounded",
+    "rc": 0,
+    "elapsed": 1.55
+  },
+  {
+    "name": "disabled",
+    "rc": 0,
+    "elapsed": 0.24
+  },
+  {
+    "name": "fallback",
+    "rc": 0,
+    "elapsed": 1.42
+  },
+  {
+    "name": "refused",
+    "rc": 2,
+    "elapsed": 1.26
+  },
+  {
+    "name": "memory",
+    "rc": 98,
+    "elapsed": 1.76
+  },
+  {
+    "name": "small-budget",
+    "rc": 0,
+    "elapsed": 1.55
+  },
+  {
+    "name": "large-budget",
+    "rc": 0,
+    "elapsed": 1.71
+  },
+  {
+    "name": "deadline",
+    "rc": 98,
+    "elapsed": 2.04
+  }
+]

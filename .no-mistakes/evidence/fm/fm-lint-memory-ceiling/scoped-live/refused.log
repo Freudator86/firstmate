@@ -1,0 +1,5 @@
+fm-lint.sh: ShellCheck 0.11.0 (pinned 0.11.0)
+fm-lint.sh: full ShellCheck extended analysis enabled
+fm-lint.sh: bounds required but bin/fm-timeout-lib.sh is missing beside fm-lint.sh, so no watchdog is available.
+fm-lint.sh: bounds required but per-root resident memory limit FM_LINT_ROOT_MEMORY_KIB=131072 KiB is not enforceable on this host (RSS process-group guard).
+fm-lint.sh: refusing to lint uncapped under FM_LINT_REQUIRE_BOUNDS=1.

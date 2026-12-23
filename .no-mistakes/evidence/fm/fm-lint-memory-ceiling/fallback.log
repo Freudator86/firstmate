@@ -1,0 +1,8 @@
+$ timeout --kill-after=3 40 bash bin/fm-lint.sh --jobs 1 --telemetry /home/quartermaster/.no-mistakes/evidence/01M9WR93PMAS65P8AT01D4T19D/fallback.tsv /home/quartermaster/.no-mistakes/worktrees/d2d8bc055eaf/01M9WR93PMAS65P8AT01D4T19D/.live-lint-check/clean.sh
+ENV {"FM_LINT_REQUIRE_BOUNDS": "auto", "FAIL_RSS_PROBE": "1"}
+fm-lint.sh: ShellCheck 0.11.0 (pinned 0.11.0)
+fm-lint.sh: full ShellCheck extended analysis enabled
+fm-lint.sh: WARNING: per-root resident memory limit FM_LINT_ROOT_MEMORY_KIB=131072 KiB is not enforceable on this host (RSS process-group guard).
+fm-lint.sh: WARNING: linting without per-file limits on this host; set FM_LINT_REQUIRE_BOUNDS=1 to refuse instead.
+
+exit=0

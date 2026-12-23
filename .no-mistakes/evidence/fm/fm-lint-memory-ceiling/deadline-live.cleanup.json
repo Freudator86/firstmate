@@ -1,0 +1,19 @@
+{
+  "processes": [
+    {
+      "event": "pid",
+      "observer": 2104401,
+      "shellcheck": 2104423,
+      "observer_alive": false,
+      "shellcheck_alive": false
+    },
+    {
+      "event": "pid",
+      "observer": 2105582,
+      "shellcheck": 2105602,
+      "observer_alive": false,
+      "shellcheck_alive": false
+    }
+  ],
+  "unrelated_sentinel_alive": true
+}

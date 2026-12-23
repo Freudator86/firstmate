@@ -1,0 +1,1 @@
+Unrelated sentinel survived timeout and worker-tree cleanup.

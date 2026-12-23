@@ -1,0 +1,6 @@
+Allocated 128 MiB virtual memory; mode=virtual
+completed
+mode=virtual exit=0 limit_kib=32768
+Allocated 128 MiB virtual memory; mode=resident
+mode=resident exit=137 limit_kib=32768
+max_rss_kib=84140

@@ -1,0 +1,5 @@
+$ bash bin/fm-lint.sh --telemetry /home/quartermaster/.no-mistakes/evidence/01M9WR93PMAS65P8AT01D4T19D/interrupt-live.tsv /home/quartermaster/.no-mistakes/worktrees/d2d8bc055eaf/01M9WR93PMAS65P8AT01D4T19D/.live-lint-check/growth.sh
+fm-lint.sh: ShellCheck 0.11.0 (pinned 0.11.0)
+fm-lint.sh: full ShellCheck extended analysis enabled
+observed_active_shellcheck=True
+exit=143

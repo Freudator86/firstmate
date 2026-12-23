@@ -1,0 +1,90 @@
+[
+  {
+    "scenario": "virtual-reservation",
+    "command": [
+      "bash",
+      "/home/quartermaster/.no-mistakes/worktrees/d2d8bc055eaf/01M9WR93PMAS65P8AT01D4T19D/bin/fm-lint.sh",
+      "--internal-root",
+      "/home/quartermaster/.no-mistakes/worktrees/d2d8bc055eaf/01M9WR93PMAS65P8AT01D4T19D/.rss-validation-5ib7m9k8/virtual-reservation.rss",
+      "65536",
+      "python3",
+      "-c",
+      "<allocation payload>",
+      "/home/quartermaster/.no-mistakes/worktrees/d2d8bc055eaf/01M9WR93PMAS65P8AT01D4T19D/.rss-validation-5ib7m9k8/virtual-reservation.pids"
+    ],
+    "exit": 0,
+    "seconds": 0.537,
+    "stdout": "Reserved 1 GiB without touching pages\n",
+    "stderr": "",
+    "memory_marker": null,
+    "survivors": []
+  },
+  {
+    "scenario": "resident-growth",
+    "command": [
+      "bash",
+      "/home/quartermaster/.no-mistakes/worktrees/d2d8bc055eaf/01M9WR93PMAS65P8AT01D4T19D/bin/fm-lint.sh",
+      "--internal-root",
+      "/home/quartermaster/.no-mistakes/worktrees/d2d8bc055eaf/01M9WR93PMAS65P8AT01D4T19D/.rss-validation-5ib7m9k8/resident-growth.rss",
+      "65536",
+      "python3",
+      "-c",
+      "<allocation payload>",
+      "/home/quartermaster/.no-mistakes/worktrees/d2d8bc055eaf/01M9WR93PMAS65P8AT01D4T19D/.rss-validation-5ib7m9k8/resident-growth.pids"
+    ],
+    "exit": -9,
+    "seconds": 0.117,
+    "stdout": "Touched 48 MiB in pid 3996736\nTouched 48 MiB in pid 3996728\n",
+    "stderr": "",
+    "memory_marker": "max_rss_kib=123600\n",
+    "survivors": []
+  },
+  {
+    "scenario": "marker-open-failure",
+    "command": [
+      "bash",
+      "/home/quartermaster/.no-mistakes/worktrees/d2d8bc055eaf/01M9WR93PMAS65P8AT01D4T19D/bin/fm-lint.sh",
+      "--internal-root",
+      "/home/quartermaster/.no-mistakes/worktrees/d2d8bc055eaf/01M9WR93PMAS65P8AT01D4T19D/.rss-validation-5ib7m9k8/marker-open-failure.rss",
+      "65536",
+      "python3",
+      "-c",
+      "<allocation payload>",
+      "/home/quartermaster/.no-mistakes/worktrees/d2d8bc055eaf/01M9WR93PMAS65P8AT01D4T19D/.rss-validation-5ib7m9k8/marker-open-failure.pids"
+    ],
+    "exit": -9,
+    "seconds": 0.126,
+    "stdout": "Touched 48 MiB in pid 3996860\nTouched 48 MiB in pid 3996865\n",
+    "stderr": "",
+    "memory_marker": null,
+    "survivors": []
+  },
+  {
+    "scenario": "marker-close-failure",
+    "command": [
+      "bash",
+      "/home/quartermaster/.no-mistakes/worktrees/d2d8bc055eaf/01M9WR93PMAS65P8AT01D4T19D/bin/fm-lint.sh",
+      "--internal-root",
+      "/home/quartermaster/.no-mistakes/worktrees/d2d8bc055eaf/01M9WR93PMAS65P8AT01D4T19D/.rss-validation-5ib7m9k8/marker-close-failure.rss",
+      "65536",
+      "python3",
+      "-c",
+      "<allocation payload>",
+      "/home/quartermaster/.no-mistakes/worktrees/d2d8bc055eaf/01M9WR93PMAS65P8AT01D4T19D/.rss-validation-5ib7m9k8/marker-close-failure.pids"
+    ],
+    "exit": -9,
+    "seconds": 0.117,
+    "stdout": "Touched 48 MiB in pid 3996962\nTouched 48 MiB in pid 3996954\n",
+    "stderr": "",
+    "memory_marker": null,
+    "survivors": []
+  }
+]
+{
+  "scenario": "deadline",
+  "exit": 124,
+  "seconds": 1.068,
+  "survivors": [],
+  "stdout": "",
+  "stderr": ""
+}

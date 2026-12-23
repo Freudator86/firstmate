@@ -1,0 +1,17 @@
+enforced	pid=1934648	nocap=unset	--version 
+enforced	pid=1935870	nocap=1	--norc --external-sources -- /home/quartermaster/.no-mistakes/worktrees/d2d8bc055eaf/01M9WR93PMAS65P8AT01D4T19D/.live-validation/small.sh 
+disabled	pid=1936691	nocap=unset	--version 
+disabled	pid=1936786	nocap=unset	--norc --external-sources -- /home/quartermaster/.no-mistakes/worktrees/d2d8bc055eaf/01M9WR93PMAS65P8AT01D4T19D/.live-validation/small.sh 
+fallback	pid=1937958	nocap=unset	--version 
+fallback	pid=1938058	nocap=unset	--norc --external-sources -- /home/quartermaster/.no-mistakes/worktrees/d2d8bc055eaf/01M9WR93PMAS65P8AT01D4T19D/.live-validation/small.sh 
+refused	pid=1938876	nocap=unset	--version 
+jobs-small	pid=1939125	nocap=unset	--version 
+jobs-small	pid=1940348	nocap=1	--norc --external-sources -- /home/quartermaster/.no-mistakes/worktrees/d2d8bc055eaf/01M9WR93PMAS65P8AT01D4T19D/.live-validation/small.sh 
+jobs-small	pid=1940356	nocap=1	--norc --external-sources -- /home/quartermaster/.no-mistakes/worktrees/d2d8bc055eaf/01M9WR93PMAS65P8AT01D4T19D/.live-validation/second.sh 
+jobs-large	pid=1941127	nocap=unset	--version 
+jobs-large	pid=1942293	nocap=1	--norc --external-sources -- /home/quartermaster/.no-mistakes/worktrees/d2d8bc055eaf/01M9WR93PMAS65P8AT01D4T19D/.live-validation/small.sh 
+jobs-large	pid=1942766	nocap=1	--norc --external-sources -- /home/quartermaster/.no-mistakes/worktrees/d2d8bc055eaf/01M9WR93PMAS65P8AT01D4T19D/.live-validation/second.sh 
+memory	pid=1944136	nocap=unset	--version 
+memory	pid=1945799	nocap=1	--norc --external-sources -- /home/quartermaster/.no-mistakes/worktrees/d2d8bc055eaf/01M9WR93PMAS65P8AT01D4T19D/.live-validation/slow.sh 
+timeout	pid=1946289	nocap=unset	--version 
+timeout	pid=1947564	nocap=1	--norc --external-sources -- /home/quartermaster/.no-mistakes/worktrees/d2d8bc055eaf/01M9WR93PMAS65P8AT01D4T19D/.live-validation/slow.sh 

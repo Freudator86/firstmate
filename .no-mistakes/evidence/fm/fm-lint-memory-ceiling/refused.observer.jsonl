@@ -1,0 +1,2 @@
+{"event": "invoke", "nocap": null, "args": ["--version"], "time": 1797342985.3229713}
+{"event": "exit", "rc": 0, "peak_rss": 7224, "peak_vm": 17304, "time": 1797342985.3441184}
